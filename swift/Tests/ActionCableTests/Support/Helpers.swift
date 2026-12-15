@@ -16,7 +16,7 @@ func room() -> Identifier {
 
 func newTestClient(
     _ transport: any Transport,
-    url: String = "ws://cable.example.com/cable",
+    url: String = "wss://cable.example.com/cable",
     _ configure: (inout ActionCableClient.Configuration) -> Void = { _ in }
 ) -> ActionCableClient {
     var configuration = ActionCableClient.Configuration()
@@ -294,6 +294,7 @@ enum CableErrorLabel: String {
     case unencodableIdentifier
     case unencodableData
     case dataIsNotAnObject
+    case cleartextCredentials
 }
 
 extension ActionCableError {
@@ -313,6 +314,7 @@ extension ActionCableError {
         case .unencodableIdentifier: return .unencodableIdentifier
         case .unencodableData: return .unencodableData
         case .dataIsNotAnObject: return .dataIsNotAnObject
+        case .cleartextCredentials: return .cleartextCredentials
         }
     }
 }
@@ -352,7 +354,7 @@ class CableTestCase: XCTestCase {
 
     func newClient(
         _ transport: any Transport,
-        url: String = "ws://cable.example.com/cable",
+        url: String = "wss://cable.example.com/cable",
         _ configure: (inout ActionCableClient.Configuration) -> Void = { _ in }
     ) -> ActionCableClient {
         let client = newTestClient(transport, url: url, configure)

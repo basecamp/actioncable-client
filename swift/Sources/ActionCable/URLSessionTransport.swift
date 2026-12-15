@@ -68,7 +68,7 @@ public struct URLSessionTransport: Transport {
             if error is TimedOut {
                 throw URLError(.timedOut)
             } else {
-                throw error
+                throw redactingURL(error)
             }
         }
     }
@@ -322,7 +322,7 @@ private final class WebSocketConnection: StatusClosing, @unchecked Sendable {
             )
         }
 
-        return error
+        return redactingURL(error)
     }
 
     private static func isMessageTooLong(_ error: any Error) -> Bool {

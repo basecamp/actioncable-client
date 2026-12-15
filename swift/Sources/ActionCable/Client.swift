@@ -37,6 +37,7 @@ public actor ActionCableClient {
     private let headers: [String: String]
     private let headerProvider: (@Sendable () async throws -> [String: String])?
     private let stopOnError: (@Sendable (any Error) -> Bool)?
+    private let developmentHosts: Set<String>
     private let logger: (any CableLogger)?
     private let staleAfter: TimeInterval
     private let subscribeRetry: TimeInterval
@@ -75,6 +76,7 @@ public actor ActionCableClient {
         headers = configuration.assumingOrigin(of: url)
         headerProvider = configuration.headerProvider
         stopOnError = configuration.stopOnError
+        developmentHosts = configuration.developmentHosts
         logger = configuration.logger
         staleAfter = configuration.staleAfter
         subscribeRetry = configuration.subscribeRetry
@@ -289,7 +291,7 @@ public actor ActionCableClient {
         while true {
             let ended = await session()
             if let ended, !stopped {
-                log("connection to \(url) ended: \(ended)")
+                log("connection to \(redactURL(url)) ended: \(ended)")
             }
 
             if stopped || Task.isCancelled {
@@ -318,6 +320,12 @@ public actor ActionCableClient {
             dialing = DialOptions(subprotocols: offeredSubprotocols(), headers: try await dialHeaders())
         } catch {
             return failed(error)
+        }
+
+        do {
+            try checkCleartextCredentials(url: url, headers: dialing.headers, developmentHosts: developmentHosts)
+        } catch {
+            return stop(error)
         }
 
         let connection: any Connection
