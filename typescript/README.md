@@ -201,6 +201,11 @@ const client = new Client("ws://cable.myapp.test:3000/cable", {
 });
 ```
 
+That covers the headers you configure, not a browser's own cookies. In a browser
+the platform attaches whatever cookies it holds for the host, over `ws://` too,
+and the client can't see or stop it: use a `wss://` URL, and mark session cookies
+`Secure`.
+
 Log lines and errors name the cable URL by its scheme, host and path only, never
 its userinfo, query or fragment, where a token often rides.
 
@@ -498,7 +503,8 @@ different decision:
   host before it is compared: `ws://127.1` and `ws://[0:0::1]` are loopback
   here, where Go refuses credentials to them. The one normalization that could
   make a lookalike match, IDNA folding U+212A KELVIN SIGN to `k`, is refused
-  outright: a cleartext URL carrying a credential must spell its host in ASCII.
+  outright: a cleartext URL carrying a credential must spell its host in ASCII,
+  with no percent-escape in it and no backslash before the path.
   The check applies whichever transport dials, `WebSocketTransport` included,
   though that one never sends the headers: it reads what the caller configured.
 - **A URL the platform's `WebSocket` refuses** is reported without the

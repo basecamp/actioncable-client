@@ -111,7 +111,11 @@ export class Client implements SubscriptionHost {
     this.#stopOnError = options.stopOnError;
     this.#logger = options.logger ?? silentLogger;
     this.#developmentHosts = new Set(
-      [...(options.developmentHosts ?? [])].map((host) => asciiLower(host)),
+      // A string is iterable too: taken as one host, not as its letters.
+      (typeof options.developmentHosts === "string"
+        ? [options.developmentHosts]
+        : [...(options.developmentHosts ?? [])]
+      ).map((host) => asciiLower(host)),
     );
 
     this.#staleAfter = options.staleAfter ?? DEFAULTS.staleAfter;

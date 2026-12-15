@@ -40,6 +40,7 @@ func TestClientRefusesCredentialsOverCleartext(t *testing.T) {
 		"ws://localhost.evil.com/cable",
 		"ws://localhost@evil.com/cable",
 		`ws://evil.com\@localhost/cable`,
+		`ws://localhost\@evil.com/cable`,
 		"ws://127.0.0.1.evil.com/cable",
 		"ws://localhost./cable",
 		"ws://[::1].evil.com/cable",
@@ -131,7 +132,8 @@ func TestClientSendsCredentialsOverCleartextToADevelopmentHost(t *testing.T) {
 		"ws://cable.myapp.test./cable":          false,
 		"ws://other.test/cable":                 false,
 		// U+212A KELVIN SIGN lowercases to k outside ASCII.
-		"ws://Kamal.test/cable": false,
+		"ws://Kamal.test/cable":         false,
+		"ws://%E2%84%AAamal.test/cable": false,
 	}
 	for url, allowed := range cases {
 		t.Run(url, func(t *testing.T) {

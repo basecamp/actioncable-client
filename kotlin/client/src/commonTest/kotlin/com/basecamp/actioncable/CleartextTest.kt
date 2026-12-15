@@ -36,6 +36,7 @@ class CleartextTest {
                 "ws://localhost:bad port/cable",
                 // A WHATWG parser reads evil.com here, a last-@ splitter localhost.
                 "ws://evil.com\\@localhost/cable",
+                "ws://localhost\\@evil.com/cable",
             )
 
         refused.forEach { url ->
@@ -137,6 +138,7 @@ class CleartextTest {
                 "ws://other.test/cable" to false,
                 // U+212A KELVIN SIGN lowercases to k outside ASCII.
                 "ws://Kamal.test/cable" to false,
+                "ws://%E2%84%AAamal.test/cable" to false,
             )
 
         cases.forEach { (url, allowed) ->

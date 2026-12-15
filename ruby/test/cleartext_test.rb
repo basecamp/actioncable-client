@@ -14,6 +14,7 @@ class CleartextTest < CableTest
       "ws://localhost.evil.com/cable",
       "ws://localhost@evil.com/cable",
       "ws://evil.com\\@localhost/cable",
+      "ws://localhost\\@evil.com/cable",
       "ws://127.0.0.1.evil.com/cable",
       "ws://localhost./cable",
       "ws://[::1].evil.com/cable",
@@ -70,7 +71,8 @@ class CleartextTest < CableTest
       "ws://cable.myapp.test./cable" => false,
       "ws://other.test/cable" => false,
       # U+212A KELVIN SIGN lowercases to k outside ASCII.
-      "ws://Kamal.test/cable" => false
+      "ws://Kamal.test/cable" => false,
+      "ws://%E2%84%AAamal.test/cable" => false
     }.each do |url, allowed|
       options = { cookie: "session=secret", development_hosts: [ "cable.myapp.test", "kamal.test" ] }
 

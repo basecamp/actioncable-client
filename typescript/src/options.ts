@@ -80,7 +80,8 @@ export interface ClientOptions {
    * environment variable for it. Each entry is a bare host, matched exactly
    * and without regard to ASCII case against the URL's host, whatever the
    * port: no scheme, port, path, userinfo, or wildcard, and a listed host does
-   * not admit its subdomains. An entry that isn't a bare host matches nothing.
+   * not admit its subdomains. An entry that isn't a bare host matches nothing,
+   * and a string on its own is one host.
    */
   developmentHosts?: Iterable<string>;
 

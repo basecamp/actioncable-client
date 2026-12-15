@@ -45,24 +45,30 @@ function permitsCredentials(rawURL: string, developmentHosts: ReadonlySet<string
       return true;
     case "ws:":
     case "http:":
-      return asciiAuthority(rawURL) && permitsCleartextHost(endpoint.hostname, developmentHosts);
+      return plainAuthority(rawURL) && permitsCleartextHost(endpoint.hostname, developmentHosts);
     default:
       return false;
   }
 }
 
 /**
- * Whether `rawURL` spells its authority out after `//` in ASCII alone. `URL`
- * maps a Unicode host through IDNA, which folds U+212A KELVIN SIGN to `k`, so
- * the host it reports can be a listed one the URL as written never named; a
- * transport parsing the string its own way could read it as some other host.
- * A URL without the `//`, which `URL` reads as though it had one, is refused
- * for the same reason.
+ * Whether `rawURL` writes out, after `//`, the host `URL` reads from it. `URL`
+ * decodes percent-escapes and maps a Unicode host through IDNA, which folds
+ * U+212A KELVIN SIGN to `k`, and it ends the authority at a backslash where
+ * another parser reads on to the last `@`. In each case the host it reports can
+ * be one the URL as written never named, and a transport parsing the string its
+ * own way could dial another. So the authority is printable ASCII running to
+ * `/`, `?`, `#` or the end, with no backslash, and its host has no
+ * percent-escape. A URL without the `//`, which `URL` reads as though it had
+ * one, is refused for the same reason.
  */
-function asciiAuthority(rawURL: string): boolean {
-  const authority = /^[^:/?#]+:\/\/([^/?#\\]*)/.exec(rawURL)?.[1];
-
-  return authority !== undefined && /^[\x21-\x7e]*$/.test(authority);
+function plainAuthority(rawURL: string): boolean {
+  const authority = /^[^:/?#]+:\/\/([^/?#]*)/.exec(rawURL)?.[1];
+  if (authority === undefined || !/^[\x21-\x5b\x5d-\x7e]*$/.test(authority)) {
+    return false;
+  } else {
+    return !authority.slice(authority.lastIndexOf("@") + 1).includes("%");
+  }
 }
 
 /**

@@ -59,6 +59,7 @@ async fn the_client_refuses_credentials_over_cleartext() {
         "ws://0x7f.1/cable",
         // A WHATWG parser reads the host as evil.com, a last-@ splitter as localhost.
         "ws://evil.com\\@localhost/cable",
+        "ws://localhost\\@evil.com/cable",
     ];
 
     for url in refused {

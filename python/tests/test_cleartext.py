@@ -49,6 +49,7 @@ async def test_client_refuses_credentials_over_cleartext() -> None:
         "ws://localhost.evil.com/cable",
         "ws://localhost@evil.com/cable",
         "ws://evil.com\\@localhost/cable",
+        "ws://localhost\\@evil.com/cable",
         "ws://127.0.0.1.evil.com/cable",
         "ws://localhost./cable",
         "ws://[::1].evil.com/cable",
@@ -129,6 +130,7 @@ async def test_client_sends_credentials_over_cleartext_to_a_development_host() -
         # U+212A KELVIN SIGN lowercases to k outside ASCII, and urlsplit's
         # hostname lowercases that way.
         "ws://Kamal.test/cable": False,
+        "ws://%E2%84%AAamal.test/cable": False,
     }
 
     for url, allowed in cases.items():

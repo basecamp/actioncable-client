@@ -40,6 +40,7 @@ describe("Client over cleartext", () => {
     "ws://localhost:bad port/cable",
     // URL reads host evil.com, where a splitter on the last @ reads localhost.
     "ws://evil.com\\@localhost/cable",
+    "ws://localhost\\@evil.com/cable",
   ])("refuses credentials over cleartext to %s", async (url) => {
     const transport = new FakeTransport();
     const client = newClient(url, transport, { cookie: "session=secret" });
@@ -99,8 +100,9 @@ describe("Client over cleartext", () => {
     ["ws://cable.myapp.test./cable", false],
     ["ws://other.test/cable", false],
     // U+212A KELVIN SIGN lowercases to k outside ASCII, and URL's IDNA mapping
-    // folds it to k as well.
+    // folds it to k as well, percent-encoded or not.
     ["ws://Kamal.test/cable", false],
+    ["ws://%E2%84%AAamal.test/cable", false],
   ])("sends credentials over cleartext to a development host: %s", async (url, allowed) => {
     const transport = new FakeTransport();
     const client = newClient(url, transport, {
@@ -113,6 +115,26 @@ describe("Client over cleartext", () => {
     } else {
       await expectRefused(client, transport);
     }
+  });
+
+  it("takes one development host as a string", async () => {
+    const listed = new FakeTransport();
+    await expectDialed(
+      newClient("ws://cable.myapp.test/cable", listed, {
+        cookie: "session=secret",
+        developmentHosts: "cable.myapp.test",
+      }),
+      listed,
+    );
+
+    const letter = new FakeTransport();
+    await expectRefused(
+      newClient("ws://c/cable", letter, {
+        cookie: "session=secret",
+        developmentHosts: "cable.myapp.test",
+      }),
+      letter,
+    );
   });
 
   it("logs the URL without its query or userinfo", async () => {

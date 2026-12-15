@@ -58,6 +58,7 @@ final class CleartextTests: CableTestCase {
             "ws://localhost:bad port/cable",
             // A WHATWG parser reads evil.com here, a last-@ splitter localhost.
             #"ws://evil.com\@localhost/cable"#,
+            #"ws://localhost\@evil.com/cable"#,
             // Foundation decodes a percent-escape in the host.
             "ws://localhost%2Eevil.com/cable",
         ]
@@ -140,6 +141,7 @@ final class CleartextTests: CableTestCase {
             // U+212A KELVIN SIGN lowercases to k outside ASCII, and Foundation
             // maps it to k in the host it hands back.
             "ws://\u{212A}amal.test/cable": false,
+            "ws://%E2%84%AAamal.test/cable": false,
         ]
 
         for (url, allowed) in cases {
