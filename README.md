@@ -20,15 +20,30 @@ client runs in a test with no network at all.
 
 ## The clients
 
-| Language                        | Package                                       | Install                                                        |
-|---------------------------------|-----------------------------------------------|----------------------------------------------------------------|
-| [Go](go/README.md)              | `github.com/basecamp/actioncable-client/go/v2` | `go get github.com/basecamp/actioncable-client/go/v2`         |
-| [TypeScript](typescript/README.md) | `@37signals/actioncable`                   | `npm install @37signals/actioncable`                           |
-| [Python](python/README.md)      | `actioncable-client`, import `actioncable`    | `pip install actioncable-client`                               |
-| [Ruby](ruby/README.md)          | `actioncable-client`, require `actioncable_client` | `bundle add actioncable-client`                           |
-| [Kotlin](kotlin/README.md)      | `com.basecamp:actioncable-client`             | `implementation("com.basecamp:actioncable-client:VERSION")`    |
-| [Rust](rust/README.md)          | crate `actioncable-client`, lib `actioncable` | `cargo add actioncable-client`                                 |
-| [Swift](swift/README.md)        | SwiftPM `ActionCable`                         | `.package(url: "https://github.com/basecamp/actioncable-client", from: "VERSION")` |
+Three of the seven are published, and installing them is one line:
+
+| Language                        | Package                                        | Install                                                        |
+|---------------------------------|------------------------------------------------|----------------------------------------------------------------|
+| [Go](go/README.md)              | `github.com/basecamp/actioncable-client/go/v2` | `go get github.com/basecamp/actioncable-client/go/v2`          |
+| [Rust](rust/README.md)          | crate `actioncable-client` on crates.io, lib `actioncable` | `cargo add actioncable-client`                     |
+| [Swift](swift/README.md)        | SwiftPM `ActionCable`, from this repository's tags | `.package(url: "https://github.com/basecamp/actioncable-client", from: "2.0.2")` |
+
+The other four are not on any registry yet, so they install from git, at a
+release tag:
+
+| Language                           | Name in this repository                       | Install from git                                     |
+|------------------------------------|-----------------------------------------------|------------------------------------------------------|
+| [TypeScript](typescript/README.md) | `@37signals/actioncable`                      | build and pack it: [the four commands](typescript/README.md#installation) |
+| [Python](python/README.md)         | distribution `actioncable-client`, import `actioncable` | `pip install "actioncable-client @ git+https://github.com/basecamp/actioncable-client@v2.0.2#subdirectory=python"` |
+| [Ruby](ruby/README.md)             | gem `actioncable-client`, require `actioncable_client` | `bundle add actioncable-client --git https://github.com/basecamp/actioncable-client --ref v2.0.2` |
+| [Kotlin](kotlin/README.md)         | `com.basecamp:actioncable-client`             | publish it to Maven Local: [the commands](kotlin/README.md#installation) |
+
+Don't install those four by name. `pip install actioncable-client` installs an
+unrelated project that someone else owns on PyPI, and so does
+`pip install actioncable`. RubyGems has no `actioncable-client`, and its
+`action_cable_client` is someone else's too. npm has no
+`@37signals/actioncable` yet, and Basecamp holds that scope, so installing it
+by name fails rather than fetching anyone else's code.
 
 The Ruby names steer clear of Rails' own `ActionCable` constant and
 `action_cable` require path on purpose: a gem that defined `ActionCable::Client`
@@ -36,9 +51,10 @@ would be reaching into Rails' namespace.
 
 One version number covers all seven, and every
 [release](https://github.com/basecamp/actioncable-client/releases) carries the
-install line for each with that version filled in. The Kotlin package goes to
-GitHub Packages, which wants a repository and a token —
-[its README](kotlin/README.md#installation) has the four lines.
+install line for each with that version filled in: a registry line for the
+published three, the from-git line for the rest. The v2.0.2 notes give
+registry lines for TypeScript, Python, Ruby and Kotlin that don't work; use the
+ones above.
 
 
 ## Working on it
