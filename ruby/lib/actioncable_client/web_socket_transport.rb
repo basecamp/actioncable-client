@@ -59,8 +59,11 @@ module ActionCableClient
         end
 
         endpoint
-      rescue URI::Error => error
-        raise Error, "parsing #{url.inspect}: #{error.message}"
+      rescue URI::Error
+        # Neither the URL nor URI's error, which quotes it whole, and not as
+        # the cause either: an Action Cable URL often carries a token in its
+        # query.
+        raise Error, "the cable URL does not parse", cause: nil
       end
 
       def connect(socket, endpoint, subprotocols, headers, deadline)
@@ -78,7 +81,7 @@ module ActionCableClient
         return socket unless secure?(endpoint)
 
         begin
-          secure(socket, endpoint.host)
+          secure(socket, endpoint.host, deadline)
         rescue StandardError
           socket.close
           raise
@@ -87,16 +90,34 @@ module ActionCableClient
         raise Error, "dialing #{endpoint.host}:#{port_of(endpoint)}: #{error.message}"
       end
 
-      def secure(socket, hostname)
+      def secure(socket, hostname, deadline)
         secured = OpenSSL::SSL::SSLSocket.new(socket, ssl_context)
         secured.hostname = hostname
         secured.sync_close = true
-        secured.connect
+        handshake_tls(secured, socket, deadline)
         secured.post_connection_check(hostname) unless ssl_context.verify_mode == OpenSSL::SSL::VERIFY_NONE
 
         secured
       rescue OpenSSL::SSL::SSLError => error
         raise Error, "TLS handshake with #{hostname}: #{error.message}"
+      end
+
+      # Runs the TLS handshake under the same deadline as the upgrade that
+      # follows it, so a server that accepts the connection and then says
+      # nothing can't hold the dial open past the handshake timeout.
+      def handshake_tls(secured, socket, deadline)
+        until (outcome = secured.connect_nonblock(exception: false)) == secured
+          remaining = deadline.remaining
+          ready = if remaining&.zero?
+            nil
+          elsif outcome == :wait_readable
+            socket.wait_readable(remaining)
+          else
+            socket.wait_writable(remaining)
+          end
+
+          raise TimeoutError, "the TLS handshake took too long" unless ready
+        end
       end
 
       def ssl_context

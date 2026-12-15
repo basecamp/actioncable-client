@@ -21,6 +21,10 @@ module ActionCableClient
 
       attr_reader :status_code, :status
 
+      # The most of the response's status line and headers read before giving
+      # up on the server, as the other clients do.
+      MAX_HEAD = 64 * 1024
+
       def initialize(socket, deadline)
         @socket = socket
         @deadline = deadline
@@ -85,11 +89,17 @@ module ActionCableClient
 
         # Reads exactly the head of the response and nothing past it: the bytes
         # after the blank line are the first frames, and they belong to the
-        # connection rather than here.
+        # connection rather than here. A head that runs past MAX_HEAD is given
+        # up on, rather than read for as long as the deadline allows.
         def read
           head = +""
           head.force_encoding(Encoding::BINARY)
-          head << read_byte until head.end_with?("\r\n\r\n")
+
+          until head.end_with?("\r\n\r\n")
+            raise Error, "the server's response head is longer than #{MAX_HEAD} bytes" if head.bytesize >= MAX_HEAD
+
+            head << read_byte
+          end
 
           parse(head)
         end

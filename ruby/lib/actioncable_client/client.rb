@@ -40,6 +40,15 @@ module ActionCableClient
     #                      retrying cannot repair. The client stops with that
     #                      error instead of dialing again.
     # cookie, origin       shorthand for those two headers.
+    # development_hosts    hosts a Cookie or an Authorization header may go
+    #                      to over plain ws:// or http://, the way it already
+    #                      may to localhost: a development server reached by
+    #                      a LAN name. Each is a bare host, matched exactly and
+    #                      without regard to ASCII case, whatever the port; a
+    #                      listed host does not admit its subdomains, and an
+    #                      entry that isn't a bare host matches nothing. Set
+    #                      it only in development builds: there is no
+    #                      environment variable for it, by design.
     # logger               takes the client's chatter. Nothing is logged by
     #                      default.
     # stale_after          how long a connection may go without a frame.
@@ -61,6 +70,7 @@ module ActionCableClient
                    stop_on_error: nil,
                    cookie: nil,
                    origin: nil,
+                   development_hosts: [],
                    logger: nil,
                    stale_after: STALE_AFTER,
                    initial_backoff: INITIAL_BACKOFF,
@@ -73,6 +83,7 @@ module ActionCableClient
       @protocols = protocols_for(protocols, additional_protocols)
       @header_provider = header_provider
       @stop_on_error = stop_on_error
+      @development_hosts = Cleartext.development_hosts(development_hosts)
       @logger = Logging.wrap(logger)
 
       @stale_after = stale_after
@@ -189,7 +200,7 @@ module ActionCableClient
     end
 
     def inspect
-      "#<ActionCableClient::Client #{url}>"
+      "#<ActionCableClient::Client #{Cleartext.redact(url)}>"
     end
 
     # The rest is the client's own machinery, reached from a Subscription
@@ -310,7 +321,7 @@ module ActionCableClient
       def run
         until stopped?
           failure = attempt
-          @logger.warn("actioncable: connection to #{url} ended: #{failure.message}") if failure && !stopped?
+          @logger.warn("actioncable: connection to #{Cleartext.redact(url)} ended: #{failure.message}") if failure && !stopped?
 
           break if stopped?
           break unless wait_before_retry
@@ -340,8 +351,14 @@ module ActionCableClient
         end
       end
 
+      # Dials with the headers this attempt carries, unless they would put a
+      # credential on the wire in cleartext: that won't get better by dialing
+      # again, so the client stops instead.
       def dial
-        @transport.dial(url, subprotocols: subprotocols + [ Protocol::UNSUPPORTED ], headers: dial_header)
+        headers = dial_header
+        stop_and_raise(CleartextCredentialsError.new) unless Cleartext.permits?(url, headers, @development_hosts)
+
+        @transport.dial(url, subprotocols: subprotocols + [ Protocol::UNSUPPORTED ], headers: headers)
       rescue StandardError => error
         raise failed(error)
       end

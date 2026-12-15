@@ -219,6 +219,43 @@ class WebSocketTransportTest < CableTest
     assert_equal 1, peer.close_frames(timeout: 0.2), "expected exactly one close frame in reply"
   end
 
+  def test_web_socket_transport_keeps_the_url_out_of_a_parse_failure
+    error = assert_raises(ActionCableClient::Error) do
+      transport.dial("ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN")
+    end
+
+    refute_includes error.message, "SECRET"
+    refute_includes error.message, "cable.example.com"
+    assert_nil error.cause, "expected URI's error, which quotes the URL, not to ride along as the cause"
+  end
+
+  def test_web_socket_transport_refuses_an_oversized_response_head
+    url = silent_server do |socket|
+      socket.write("HTTP/1.1 101 Switching Protocols\r\n")
+      padding = "X-Padding: #{"a" * 1000}\r\n"
+      loop { socket.write(padding) }
+    end
+
+    started = ActionCableClient::Deadline.now
+    error = Future.new { transport(handshake_timeout: 30).dial(url) }.error
+
+    assert_kind_of ActionCableClient::Error, error
+    assert_includes error.message, "response head is longer than 65536 bytes"
+    assert_operator ActionCableClient::Deadline.now - started, :<, WAIT,
+      "expected the cap, not the handshake timeout, to end the dial"
+  end
+
+  def test_web_socket_transport_bounds_the_tls_handshake_by_the_handshake_timeout
+    url = silent_server.sub("ws://", "wss://")
+
+    started = ActionCableClient::Deadline.now
+    error = Future.new { transport(handshake_timeout: 0.2).dial(url) }.error
+
+    assert_kind_of ActionCableClient::TimeoutError, error
+    assert_operator ActionCableClient::Deadline.now - started, :<, 1.0,
+      "expected the handshake timeout to end a TLS handshake the server never answers"
+  end
+
   # Runs the whole cable dance over an actual WebSocket connection.
   def test_client_over_the_real_transport
     server = loopback_server
@@ -246,10 +283,35 @@ class WebSocketTransportTest < CableTest
 
   def teardown
     @connections&.each(&:close)
+    @raw_servers&.each do |thread, server, sockets|
+      thread.kill
+      thread.join(WAIT)
+      sockets.each(&:close)
+      server.close
+    end
     super
   end
 
   private
+    # A TCP server that accepts one connection and hands it to the block, or
+    # holds it open saying nothing when there is no block. Returns a ws:// URL
+    # for it.
+    def silent_server(&block)
+      server = TCPServer.new("127.0.0.1", 0)
+      sockets = []
+      thread = Thread.new do
+        socket = server.accept
+        sockets << socket
+        block&.call(socket)
+        sleep
+      rescue IOError, SystemCallError
+        nil
+      end
+      (@raw_servers ||= []) << [ thread, server, sockets ]
+
+      "ws://127.0.0.1:#{server.addr[1]}/cable"
+    end
+
     def transport(**options)
       ActionCableClient::WebSocketTransport.new(**options)
     end

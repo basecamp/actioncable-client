@@ -55,6 +55,17 @@ module ActionCableClient
   # speak. Reconnecting won't fix that, so the client stops.
   class UnsupportedSubprotocolError < Error; end
 
+  # Raised by a client that stopped rather than send a Cookie or an
+  # Authorization header over plain ws:// or http:// to a host that is neither
+  # loopback nor one development_hosts lists. Retrying won't fix that, so the
+  # client stops. Use wss://.
+  class CleartextCredentialsError < Error
+    def initialize(message = "refusing to send credentials over ws:// or http:// " \
+                             "to a host that is not loopback or a development host")
+      super
+    end
+  end
+
   # Raised by #connect on a client that is already running.
   class AlreadyConnectedError < Error
     def initialize(message = "already connected")
