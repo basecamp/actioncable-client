@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "base64"
 require "digest/sha1"
 
 module ActionCableClient
@@ -13,11 +12,11 @@ module ActionCableClient
 
       # What a server must answer Sec-WebSocket-Accept with for the key sent.
       def self.accept_key(key)
-        Base64.strict_encode64(Digest::SHA1.digest(key + GUID))
+        [ Digest::SHA1.digest(key + GUID) ].pack("m0")
       end
 
       def self.nonce
-        Base64.strict_encode64(Random.urandom(16))
+        [ Random.urandom(16) ].pack("m0")
       end
 
       attr_reader :status_code, :status
