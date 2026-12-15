@@ -1,6 +1,7 @@
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ActionCableError,
   Client,
   CloseError,
   HandshakeError,
@@ -112,6 +113,19 @@ describe("WebSocketTransport", () => {
     expect(error, "expected the URL to be refused").toBeInstanceOf(Error);
     // inspect shows the error the way a logger would: its message, cause and
     // own properties, such as the `input` a URL parse failure keeps.
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
+  });
+
+  it("keeps the URL out of a refusal that quotes it, as a browser's does", async () => {
+    const url = "ws://user:SECRET-PASSWORD@cable.example.com/cable?token=SECRET-TOKEN";
+    const transport = new WebSocketTransport((refused) => {
+      throw new DOMException(`The URL '${refused}' is invalid.`, "SyntaxError");
+    });
+
+    const error = await failure(transport.dial(url));
+
+    expect(error).toBeInstanceOf(ActionCableError);
     expect(inspect(error)).not.toContain("SECRET");
     expect(inspect(error)).not.toContain("cable.example.com");
   });
