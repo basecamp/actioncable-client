@@ -1,4 +1,4 @@
-import { CloseError, HandshakeError } from "../errors.js";
+import { ActionCableError, CloseError, HandshakeError } from "../errors.js";
 import { Deferred } from "../internal/deferred.js";
 import { MessageQueue } from "../internal/message-queue.js";
 import { whenAborted } from "../internal/signal.js";
@@ -23,7 +23,7 @@ export class WebSocketTransport {
   ) {}
 
   async dial(url: string, options: DialOptions = {}): Promise<Connection> {
-    const socket = this.open(url, options.subprotocols ?? []);
+    const socket = open(this.open, url, options.subprotocols ?? []);
     const connection = new WebSocketConnection(socket);
 
     await connection.opened(options.signal);
@@ -49,6 +49,27 @@ export interface WebSocketLike {
   ): void;
   send(payload: string): void;
   close(code?: number, reason?: string): void;
+}
+
+/**
+ * Builds the socket, and passes on the platform's refusal of a URL without
+ * naming it: a browser's `SyntaxError` quotes the URL whole, and an Action
+ * Cable URL often carries a token in its query.
+ */
+function open(
+  build: (url: string, subprotocols: string[]) => WebSocketLike,
+  url: string,
+  subprotocols: string[],
+): WebSocketLike {
+  try {
+    return build(url, subprotocols);
+  } catch (error) {
+    if (error instanceof Error && error.name === "SyntaxError") {
+      throw new ActionCableError("actioncable: the platform's WebSocket refused the cable URL");
+    } else {
+      throw error;
+    }
+  }
 }
 
 function openGlobal(url: string, subprotocols: string[]): WebSocketLike {

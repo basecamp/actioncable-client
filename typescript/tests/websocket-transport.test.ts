@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   Client,
@@ -99,6 +100,20 @@ describe("WebSocketTransport", () => {
     // The platform decides what an opening WebSocket request carries. This
     // records what the runtime sends so the README's claim stays true.
     expect((await server.accept()).header("Cookie")).toBe("");
+  });
+
+  it("keeps the URL out of a parse failure", async () => {
+    const error = await failure(
+      new WebSocketTransport().dial(
+        "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN",
+      ),
+    );
+
+    expect(error, "expected the URL to be refused").toBeInstanceOf(Error);
+    // inspect shows the error the way a logger would: its message, cause and
+    // own properties, such as the `input` a URL parse failure keeps.
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
   });
 
   it("runs the whole cable dance over a real socket", async () => {

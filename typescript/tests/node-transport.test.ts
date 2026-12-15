@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createServer, type AddressInfo } from "node:net";
+import { inspect } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import {
   Client,
   CloseError,
@@ -265,6 +267,48 @@ describe("NodeTransport", () => {
     await connection.close();
 
     expect(await peer.closeFrames(), "expected exactly one close frame in reply").toBe(1);
+  });
+
+  it("keeps the URL out of a parse failure", async () => {
+    const error = await failure(
+      new NodeTransport().dial(
+        "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN",
+      ),
+    );
+
+    expect(error, "expected the URL to be refused").toBeInstanceOf(Error);
+    // inspect shows the error the way a logger would: its message, cause and
+    // own properties, such as the `input` a URL parse failure keeps.
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
+  });
+
+  it("refuses an oversized response head", async () => {
+    // A server that answers the upgrade with a head that never ends.
+    const endless = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write("HTTP/1.1 101 Switching Protocols\r\n");
+      const padding = `X-Padding: ${"a".repeat(1000)}\r\n`;
+      const pour = (): void => {
+        while (!socket.destroyed && socket.write(padding));
+      };
+      socket.on("drain", pour);
+      pour();
+    });
+    await new Promise<void>((resolve) => endless.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => endless.close(() => resolve())));
+    const { port } = endless.address() as AddressInfo;
+
+    const started = Date.now();
+    const error = await failure(
+      new NodeTransport({ handshakeTimeout: 30_000 }).dial(`ws://127.0.0.1:${port}/cable`),
+    );
+
+    expect(error.message).toContain("response head is longer than 65536 bytes");
+    expect(
+      Date.now() - started,
+      "expected the cap, not the handshake timeout, to end the dial",
+    ).toBeLessThan(WAIT);
   });
 
   it("runs the whole cable dance over a real socket", async () => {

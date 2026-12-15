@@ -187,6 +187,23 @@ const client = new Client("wss://example.com/cable", {
 });
 ```
 
+A `Cookie` or an `Authorization` header goes only over `wss://` (or `https://`),
+or over plain `ws://` (or `http://`) to a loopback host: `localhost`, a name under
+`.localhost`, `127.0.0.1` or `[::1]`, matched exactly. Anywhere else the client
+stops with `CleartextCredentialsError` rather than send it in cleartext. A
+development server reached by another name can be listed, in code and only in
+development builds:
+
+```ts
+const client = new Client("ws://cable.myapp.test:3000/cable", {
+  cookie: "_session_id=...",
+  developmentHosts: ["cable.myapp.test"],
+});
+```
+
+Log lines and errors name the cable URL by its scheme, host and path only, never
+its userinfo, query or fragment, where a token often rides.
+
 Rails also checks the `Origin` header and rejects a request that doesn't carry
 one. By default, the `Origin` is set to the server's URL, so
 `wss://example.com/cable` sends `https://example.com`.
@@ -477,6 +494,16 @@ different decision:
 - **A `Message`'s text is canonical JSON**, re-encoded from the frame, where
   Go's `json.RawMessage` keeps the server's bytes verbatim. The value is the
   same; the whitespace may not be.
+- **The cleartext check reads the URL as `URL` does**, which normalizes a
+  host before it is compared: `ws://127.1` and `ws://[0:0::1]` are loopback
+  here, where Go refuses credentials to them. The one normalization that could
+  make a lookalike match, IDNA folding U+212A KELVIN SIGN to `k`, is refused
+  outright: a cleartext URL carrying a credential must spell its host in ASCII.
+  The check applies whichever transport dials, `WebSocketTransport` included,
+  though that one never sends the headers: it reads what the caller configured.
+- **A URL the platform's `WebSocket` refuses** is reported without the
+  platform's message, which in a browser quotes the URL. Node's own
+  `WebSocket` doesn't quote it, so the test for this guards browsers only.
 - **There are two built-in transports** rather than one, because there are two
   kinds of runtime. See the table above.
 
