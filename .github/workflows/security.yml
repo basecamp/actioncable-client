@@ -129,9 +129,17 @@ jobs:
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
 
       # uv.lock as a hashed requirements file under $RUNNER_TEMP, the dev group
-      # included. pip-audit reads it and installs nothing from it.
+      # included. pip-audit reads it and installs nothing from it. --locked
+      # fails if uv.lock no longer matches pyproject.toml, where --frozen
+      # would audit the stale lock (and `uv run` in the Python job would
+      # quietly re-lock). The environment markers are cut, because pip-audit
+      # drops a requirement whose marker this runner doesn't match, such as
+      # colorama's `sys_platform == 'win32'`: every locked pin is audited,
+      # whichever platform installs it.
       - name: Export the locked dependencies
-        run: uv export --frozen --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/python-requirements.txt"
+        run: |
+          uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/python-locked.txt"
+          sed -E 's/ ; [^\\]*/ /' "$RUNNER_TEMP/python-locked.txt" > "$RUNNER_TEMP/python-requirements.txt"
 
       - name: Run pip-audit
         run: uvx --from 'pip-audit==2.10.0' pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/python-requirements.txt"
