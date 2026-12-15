@@ -4,12 +4,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.net.InetAddress
+import java.net.ServerSocket
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.milliseconds
@@ -300,7 +303,47 @@ class WebSocketTransportTest {
 
         assertEquals(1, peer.closeFrames(), "expected exactly one close frame in reply")
     }
+
+    @Test
+    fun `keeps the URL out of a parse failure`() = runTest(timeout = 30.seconds) {
+        val refused =
+            assertFailsWith<ActionCableException> {
+                WebSocketTransport().dial("ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN", DialOptions())
+            }
+
+        val reported = chainOf(refused)
+        assertFalse("SECRET" in reported, "expected no secret in the failure, got: $reported")
+        assertFalse("cable.example.com" in reported, "expected no URL in the failure, got: $reported")
+    }
+
+    /**
+     * The JDK quotes the whole URL when it turns one away, and a failed dial is
+     * logged with its cause, so neither the message nor anything it wraps may
+     * carry the userinfo or the query.
+     */
+    @Test
+    fun `keeps the URL out of a refused dial`() = runTest(timeout = 30.seconds) {
+        withContext(Dispatchers.Default) {
+            val closed = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+            val urls =
+                mapOf(
+                    "ws://user:SECRET-PASSWORD@127.0.0.1:$closed/cable?token=SECRET-TOKEN" to "ws://127.0.0.1:$closed/cable",
+                    "ws://user:SECRET-PASSWORD@cable.example.com/cable?token=SECRET-TOKEN#SECRET-FRAGMENT" to null,
+                )
+
+            urls.forEach { (url, named) ->
+                val refused = assertFailsWith<ActionCableException>(url) { WebSocketTransport().dial(url, DialOptions()) }
+
+                val reported = chainOf(refused)
+                assertFalse("SECRET" in reported, "expected no secret in the failure, got: $reported")
+                named?.let { assertContains(reported, it) }
+            }
+        }
+    }
 }
+
+/** A failure and everything it wraps, the way a stack trace would print them. */
+private fun chainOf(failure: Throwable): String = generateSequence(failure) { it.cause }.joinToString("\n") { it.toString() }
 
 /** A transport test with a loopback server up, torn down however the test ends. */
 private fun transportTest(body: suspend (LoopbackServer) -> Unit) = runTest(timeout = 30.seconds) {

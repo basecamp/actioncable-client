@@ -5,6 +5,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.http.HttpClient
 import java.net.http.WebSocket
 import java.net.http.WebSocketHandshakeException
@@ -47,6 +48,7 @@ class WebSocketTransport(
     }
 
     override suspend fun dial(url: String, options: DialOptions): Conn {
+        val endpoint = endpointOf(url)
         val incoming = WebSocketConn.Incoming(maxMessageSize)
         val builder = httpClient.newWebSocketBuilder().connectTimeout(handshakeTimeout.toJavaDuration())
 
@@ -60,14 +62,38 @@ class WebSocketTransport(
 
         val socket =
             try {
-                builder.buildAsync(URI.create(url), incoming).await()
+                builder.buildAsync(endpoint, incoming).await()
             } catch (refused: WebSocketHandshakeException) {
                 throw HandshakeException(refused.response.statusCode(), refused.response.statusCode().toString())
             } catch (refused: IOException) {
-                throw ActionCableException("actioncable: dialing $url", refused)
+                throw ActionCableException("actioncable: dialing ${redactedUrl(url)}", refused)
             }
 
         return WebSocketConn(socket, incoming, writeTimeout)
+    }
+
+    /**
+     * Parses the cable URL, and turns away what the JDK would refuse with an
+     * IllegalArgumentException of its own. Neither the URL nor the message of
+     * the exception that refused it goes into the failure: both quote it
+     * whole, and an Action Cable URL often carries a token in its query.
+     */
+    private fun endpointOf(url: String): URI {
+        val endpoint =
+            try {
+                URI(url)
+            } catch (unparseable: URISyntaxException) {
+                throw ActionCableException("actioncable: the cable URL does not parse")
+            }
+
+        if (endpoint.host == null) {
+            throw ActionCableException("actioncable: the cable URL names no host")
+        }
+        if (endpoint.rawFragment != null) {
+            throw ActionCableException("actioncable: the cable URL has a fragment, which a WebSocket URL may not")
+        }
+
+        return endpoint
     }
 }
 
