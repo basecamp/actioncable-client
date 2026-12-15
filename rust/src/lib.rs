@@ -64,6 +64,7 @@
 //! test plays the server on, for testing code built on this client without a network.
 
 mod builder;
+mod cleartext;
 mod client;
 mod error;
 mod identifier;

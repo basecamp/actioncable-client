@@ -36,9 +36,10 @@ pub fn room() -> Identifier {
     Identifier::new("RoomChannel").param("id", 42)
 }
 
-/// A client on the fake, at a URL nothing resolves.
+/// A client on the fake, at a URL nothing resolves. It is `wss://`, so a credential a test
+/// gives it rides on the dial rather than being refused over cleartext.
 pub fn builder(transport: &FakeTransport) -> ClientBuilder {
-    Client::builder("ws://cable.example.com/cable").transport(transport.clone())
+    Client::builder("wss://cable.example.com/cable").transport(transport.clone())
 }
 
 /// Backs off in a millisecond, so a test that wants a redial doesn't wait a second for it.

@@ -327,6 +327,10 @@ async fn the_origin_defaults_to_the_cable_url() {
     let origins = [
         ("wss://cable.example.com/cable", "https://cable.example.com"),
         (
+            "wss://user:pass@cable.example.com/cable",
+            "https://cable.example.com",
+        ),
+        (
             "ws://cable.example.com:3000/cable",
             "http://cable.example.com:3000",
         ),
