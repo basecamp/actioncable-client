@@ -5,7 +5,8 @@ Python client for Rails' Action Cable. asyncio, no dependencies, fully typed.
 
 ## Installation
 
-Not on PyPI yet, so install it from git, at a release tag:
+Not on PyPI yet, so install it from git, at a release tag (v2.0.2 here; a later
+release's notes carry its own line):
 
 ```bash
 pip install "actioncable-client @ git+https://github.com/basecamp/actioncable-client@v2.0.2#subdirectory=python"

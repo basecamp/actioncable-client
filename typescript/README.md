@@ -6,7 +6,8 @@ dependencies, Node 22.12+ and browsers.
 ## Installation
 
 Not on npm yet, so build it from git, at a release tag, and install the
-tarball it packs:
+tarball it packs. The commands name v2.0.2; for a later release, use its tag
+and version, or copy the lines from its release notes:
 
 ```bash
 git clone --depth 1 --branch v2.0.2 https://github.com/basecamp/actioncable-client

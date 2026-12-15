@@ -170,6 +170,10 @@ jobs:
             echo "git clone --depth 1 --branch ${TAG} https://github.com/basecamp/actioncable-client"
             echo "cd actioncable-client/typescript && npm ci && npm run build && npm pack"
             echo '```'
+            echo "Then, from your application:"
+            echo '```'
+            echo "npm install /path/to/actioncable-client/typescript/37signals-actioncable-${SEMVER}.tgz"
+            echo '```'
             echo ""
             echo "**Python** (not on PyPI yet; install from git)"
             echo '```'
@@ -185,6 +189,11 @@ jobs:
             echo '```'
             echo "git clone --depth 1 --branch ${TAG} https://github.com/basecamp/actioncable-client"
             echo "cd actioncable-client/kotlin && ./gradlew publishToMavenLocal"
+            echo '```'
+            echo "Then, in your build:"
+            echo '```kotlin'
+            echo "repositories { mavenLocal() }"
+            echo "dependencies { implementation(\"com.basecamp:actioncable-client:${SEMVER}\") }"
             echo '```'
             echo ""
             echo "**Rust**"

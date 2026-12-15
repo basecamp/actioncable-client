@@ -12,7 +12,8 @@ Ruby 3.2 or newer. No runtime dependencies.
 
 ## Installation
 
-Not on RubyGems yet, so install it from git, at a release tag:
+Not on RubyGems yet, so install it from git, at a release tag (v2.0.2 here; a
+later release's notes carry its own line):
 
 ```bash
 bundle add actioncable-client --git https://github.com/basecamp/actioncable-client --ref v2.0.2
