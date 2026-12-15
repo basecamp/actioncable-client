@@ -171,6 +171,24 @@ client = actioncable.Client(
 )
 ```
 
+A `Cookie` or an `Authorization` header goes only over `wss://` (or `https://`),
+or over plain `ws://` (or `http://`) to a loopback host: `localhost`, a name under
+`.localhost`, `127.0.0.1` or `[::1]`, matched exactly. Anywhere else the client
+stops with `CleartextCredentialsError` rather than send it in cleartext. A
+development server reached by another name can be listed, in code and only in
+development builds:
+
+```python
+client = actioncable.Client(
+    "ws://cable.myapp.test:3000/cable",
+    cookie="_session_id=...",
+    development_hosts=["cable.myapp.test"],
+)
+```
+
+Log lines and errors name the cable URL by its scheme, host and path only, never
+its userinfo, query or fragment, where a token often rides.
+
 Rails also checks the `Origin` header and rejects a request that doesn't carry
 one. By default, the `Origin` is set to the server's URL, so
 `wss://example.com/cable` sends `https://example.com`.

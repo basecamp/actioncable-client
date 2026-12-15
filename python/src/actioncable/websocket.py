@@ -18,6 +18,7 @@ from email.parser import BytesParser
 from typing import NoReturn
 from urllib.parse import SplitResult, urlsplit
 
+from ._cleartext import Authority, authority_of
 from ._version import VERSION
 from .errors import ActionCableError, CloseError, HandshakeError, MessageTooBigError
 from .headers import Headers
@@ -42,6 +43,12 @@ CLOSE_NO_STATUS = 1005
 MAX_CLOSE_REASON_BYTES = 123
 
 USER_AGENT = f"actioncable-python/{VERSION}"
+
+# The most of the upgrade response's status line and headers read before
+# giving up on the server, as the other clients do. It is the StreamReader's
+# limit, which bounds readuntil and readline alone: frames are read with
+# readexactly, which it doesn't touch.
+MAX_RESPONSE_HEAD = 64 * 1024
 
 # What a socket says on the way out is no news to whoever is hanging up.
 _HANGING_UP = (OSError, asyncio.IncompleteReadError, TimeoutError)
@@ -69,19 +76,25 @@ class WebSocketTransport:
         self._max_message_size = max_message_size
 
     async def dial(self, url: str, options: DialOptions) -> Conn:
-        endpoint = urlsplit(url)
-        host, port, secure = _endpoint_address(endpoint)
+        try:
+            endpoint = urlsplit(url)
+        except ValueError:
+            # Neither the URL nor urlsplit's error, which can quote it: an
+            # Action Cable URL often carries a token in its query.
+            raise ActionCableError("the cable URL does not parse") from None
+        address, port, secure = _endpoint_address(endpoint)
 
         async with asyncio.timeout(self._handshake_timeout):
             reader, writer = await asyncio.open_connection(
-                host,
+                address.host,
                 port,
                 ssl=self._tls_context() if secure else None,
-                server_hostname=host if secure else None,
+                server_hostname=address.host if secure else None,
+                limit=MAX_RESPONSE_HEAD,
             )
 
             try:
-                return await self._upgrade(reader, writer, endpoint, options)
+                return await self._upgrade(reader, writer, endpoint, address, options)
             except BaseException:
                 writer.close()
                 raise
@@ -97,11 +110,12 @@ class WebSocketTransport:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         endpoint: SplitResult,
+        address: Authority,
         options: DialOptions,
     ) -> WebSocketConn:
         key = base64.b64encode(secrets.token_bytes(16)).decode()
 
-        writer.write(_upgrade_request(endpoint, key, options))
+        writer.write(_upgrade_request(endpoint, address, key, options))
         await writer.drain()
 
         status_code, status, headers = await _read_response(reader)
@@ -292,7 +306,7 @@ def accept_key(key: str) -> str:
     return base64.b64encode(digest).decode()
 
 
-def _endpoint_address(endpoint: SplitResult) -> tuple[str, int, bool]:
+def _endpoint_address(endpoint: SplitResult) -> tuple[Authority, int, bool]:
     if endpoint.scheme.lower() in ("ws", "http"):
         secure = False
     elif endpoint.scheme.lower() in ("wss", "https"):
@@ -300,18 +314,22 @@ def _endpoint_address(endpoint: SplitResult) -> tuple[str, int, bool]:
     else:
         raise ActionCableError(f"unsupported scheme {endpoint.scheme!r}")
 
+    # Neither names the URL, for the same reason dial's parse failure doesn't.
+    address = authority_of(endpoint)
     if not endpoint.hostname:
-        raise ActionCableError(f"the cable URL names no host: {endpoint.geturl()!r}")
+        raise ActionCableError("the cable URL names no host")
+    elif address is None:
+        raise ActionCableError("the cable URL does not parse")
 
-    if endpoint.port is not None:
-        return endpoint.hostname, endpoint.port, secure
+    if address.port:
+        return address, int(address.port), secure
     elif secure:
-        return endpoint.hostname, 443, secure
+        return address, 443, secure
     else:
-        return endpoint.hostname, 80, secure
+        return address, 80, secure
 
 
-def _upgrade_request(endpoint: SplitResult, key: str, options: DialOptions) -> bytes:
+def _upgrade_request(endpoint: SplitResult, address: Authority, key: str, options: DialOptions) -> bytes:
     target = endpoint.path or "/"
     if endpoint.query:
         target += "?" + endpoint.query
@@ -319,7 +337,9 @@ def _upgrade_request(endpoint: SplitResult, key: str, options: DialOptions) -> b
     headers = Headers(options.headers)
     headers.pop("Sec-WebSocket-Extensions", None)
     headers.setdefault("User-Agent", USER_AGENT)
-    headers["Host"] = endpoint.netloc
+    # host[:port] as the URL wrote them, and never its userinfo, which the
+    # netloc carries.
+    headers["Host"] = address.host_port
     headers["Upgrade"] = "websocket"
     headers["Connection"] = "Upgrade"
     headers["Sec-WebSocket-Key"] = key
@@ -348,7 +368,9 @@ def _one_line(value: str) -> str:
 async def _read_response(reader: asyncio.StreamReader) -> tuple[int, str, Headers]:
     try:
         head = await reader.readuntil(b"\r\n\r\n")
-    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError) as error:
+    except asyncio.LimitOverrunError as error:
+        raise ActionCableError(f"the server's response head is longer than {MAX_RESPONSE_HEAD} bytes") from error
+    except asyncio.IncompleteReadError as error:
         raise ActionCableError(f"reading upgrade response: {error}") from error
 
     status_line, _, rest = head.partition(b"\r\n")

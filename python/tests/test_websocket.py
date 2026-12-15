@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import pytest
 from conftest import ROOM_IDENTIFIER, receive, room, start
@@ -28,6 +29,8 @@ from actioncable.websocket import (
     OP_PING,
     OP_PONG,
     OP_TEXT,
+    _endpoint_address,
+    _upgrade_request,
     accept_key,
     apply_mask,
 )
@@ -267,6 +270,71 @@ async def test_web_socket_transport_replies_to_a_close_once(server: TestServer) 
     await conn.close()
 
     assert await peer.close_frames() == 1, "expected exactly one close frame in reply"
+
+
+async def test_web_socket_transport_keeps_the_url_out_of_a_parse_failure() -> None:
+    urls = [
+        "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN",
+        "ws://user:SECRET-PASSWORD@[::1/cable?token=SECRET-TOKEN",
+        "ws:///cable?token=SECRET-TOKEN",
+    ]
+
+    for url in urls:
+        with pytest.raises(ActionCableError) as raised:
+            await WebSocketTransport().dial(url, DialOptions())
+
+        assert "SECRET" not in str(raised.value), url
+        assert "cable.example.com" not in str(raised.value), url
+        assert raised.value.__cause__ is None, "expected no chained error to quote the URL"
+
+
+async def test_web_socket_transport_sends_the_host_without_userinfo(server: TestServer) -> None:
+    url = server.url.replace("ws://", "ws://user:SECRET-PASSWORD@")
+    server.hang_up(await WebSocketTransport().dial(url, DialOptions()))
+
+    assert (await server.accept()).headers["Host"] == server.url.removeprefix("ws://").removesuffix("/cable")
+
+
+def test_web_socket_transport_brackets_an_ipv6_host() -> None:
+    cases = {
+        "ws://[::1]:3000/cable": "[::1]:3000",
+        "ws://user:pass@[::1]/cable": "[::1]",
+        "wss://cable.example.com/cable": "cable.example.com",
+    }
+
+    for url, host in cases.items():
+        endpoint = urlsplit(url)
+        address, _, _ = _endpoint_address(endpoint)
+        request = _upgrade_request(endpoint, address, "key", DialOptions()).decode()
+
+        assert f"\r\nHost: {host}\r\n" in request, url
+
+
+async def test_web_socket_transport_refuses_an_oversized_response_head() -> None:
+    async def endless_head(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        padding = b"X-Padding: " + b"a" * 1000 + b"\r\n"
+        try:
+            writer.write(b"HTTP/1.1 101 Switching Protocols\r\n")
+            while True:
+                writer.write(padding)
+                await writer.drain()
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(endless_head, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        started = asyncio.get_running_loop().time()
+        with pytest.raises(ActionCableError, match="response head is longer than 65536 bytes"):
+            await WebSocketTransport(handshake_timeout=30.0).dial(f"ws://127.0.0.1:{port}/cable", DialOptions())
+
+        elapsed = asyncio.get_running_loop().time() - started
+        assert elapsed < WAIT, "expected the cap, not the handshake timeout, to end the dial"
+    finally:
+        server.close()
+        await server.wait_closed()
 
 
 async def dial(server: TestServer, options: DialOptions, transport: WebSocketTransport | None = None) -> Conn:

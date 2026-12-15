@@ -33,6 +33,7 @@ from .client import Client, HeadersFunc, StopOnError
 from .errors import (
     ActionCableError,
     AlreadyConnectedError,
+    CleartextCredentialsError,
     ClosedError,
     CloseError,
     DisconnectError,
@@ -76,6 +77,7 @@ __all__ = [
     "V1JSON",
     "ActionCableError",
     "AlreadyConnectedError",
+    "CleartextCredentialsError",
     "Client",
     "CloseError",
     "ClosedError",

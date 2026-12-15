@@ -31,7 +31,7 @@ async def new_client(caplog: pytest.LogCaptureFixture) -> AsyncIterator[NewClien
     clients: list[Client] = []
 
     def build(transport: Any, **options: Any) -> Client:
-        client = Client("ws://cable.example.com/cable", transport=transport, **options)
+        client = Client("wss://cable.example.com/cable", transport=transport, **options)
         clients.append(client)
 
         return client

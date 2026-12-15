@@ -6,14 +6,15 @@ import asyncio
 import contextlib
 import logging
 import random
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from inspect import isawaitable
-from urllib.parse import urlsplit
 
+from ._cleartext import ascii_lower, authority, check_cleartext_credentials, development_host_set, redact_url
 from ._events import first_of
 from .errors import (
     ActionCableError,
     AlreadyConnectedError,
+    CleartextCredentialsError,
     ClosedError,
     DisconnectError,
     GaveUpError,
@@ -70,6 +71,7 @@ class Client:
         headers_func: HeadersFunc | None = None,
         cookie: str | None = None,
         origin: str | None = None,
+        development_hosts: str | Iterable[str] = (),
         logger: logging.Logger | None = None,
         stale_after: float = 6.0,
         backoff: tuple[float, float] = (1.0, 30.0),
@@ -84,6 +86,11 @@ class Client:
         self._headers = Headers(headers)
         self._headers_func = headers_func
         self._stop_on_error = stop_on_error
+        # Hosts a Cookie or an Authorization header may go to over plain ws://
+        # or http://, as they may to localhost: bare hosts, matched exactly and
+        # without regard to ASCII case, whatever the port. Code-only by design,
+        # with no environment variable, and meant for development builds.
+        self._development_hosts = development_host_set(development_hosts)
         self._logger = logger if logger is not None else _LOGGER
 
         self._stale_after = stale_after
@@ -377,7 +384,7 @@ class Client:
             # client is not coming back rather than that it is.
             self._failed(error)
             if not self._stopped:
-                self._logger.info("connection to %s ended: %s", self._url, error)
+                self._logger.info("connection to %s ended: %s", redact_url(self._url), error)
         finally:
             guarantor.cancel()
             await asyncio.gather(guarantor, return_exceptions=True)
@@ -387,15 +394,23 @@ class Client:
     async def _dial(self) -> Conn | None:
         try:
             headers = await self._dial_headers()
+            # Against what this dial carries, a headers_func's credentials
+            # included.
+            check_cleartext_credentials(self._url, headers, self._development_hosts)
 
             return await self._transport.dial(
                 self._url,
                 DialOptions(subprotocols=[*self._subprotocols(), SUBPROTOCOL_UNSUPPORTED], headers=headers),
             )
+        except CleartextCredentialsError as refusal:
+            # A URL won't become safe by dialing it again.
+            self._stop(refusal)
+
+            return None
         except Exception as error:
             self._failed(error)
             if not self._stopped:
-                self._logger.info("connecting to %s: %s", self._url, error)
+                self._logger.info("connecting to %s: %s", redact_url(self._url), error)
 
             return None
 
@@ -697,11 +712,14 @@ class Client:
 
 
 def _origin_of(url: str) -> str:
-    endpoint = urlsplit(url)
+    """The URL's own origin, host and port as written and never its userinfo,
+    or nothing for a URL that doesn't parse: the dial says so then."""
+    endpoint = authority(url)
+    scheme = ascii_lower(endpoint.scheme) if endpoint is not None else ""
 
-    if endpoint.scheme.lower() in ("wss", "https"):
-        return "https://" + endpoint.netloc
-    elif endpoint.scheme.lower() in ("ws", "http"):
-        return "http://" + endpoint.netloc
+    if endpoint is not None and scheme in ("wss", "https"):
+        return "https://" + endpoint.host_port
+    elif endpoint is not None and scheme in ("ws", "http"):
+        return "http://" + endpoint.host_port
     else:
         return ""
