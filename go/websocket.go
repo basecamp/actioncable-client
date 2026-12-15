@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +41,10 @@ type WebSocketTransport struct {
 	MaxMessageSize int64
 }
 
+// maxResponseHead is the most of the upgrade response's status line and headers
+// read before giving up on the server, as the other clients do.
+const maxResponseHead = 64 << 10
+
 const webSocketGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 const (
@@ -54,7 +59,9 @@ const (
 func (t *WebSocketTransport) Dial(ctx context.Context, rawURL string, options DialOptions) (Conn, error) {
 	endpoint, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("actioncable: parsing %q: %w", rawURL, err)
+		// Neither the URL nor url.Parse's error, which quotes it whole: an
+		// Action Cable URL often carries a token in its query.
+		return nil, errors.New("actioncable: the cable URL does not parse")
 	}
 
 	address, secure, err := endpointAddress(endpoint)
@@ -152,12 +159,17 @@ func (t *WebSocketTransport) upgrade(ctx context.Context, socket net.Conn, endpo
 		return nil, fmt.Errorf("actioncable: writing upgrade request: %w", err)
 	}
 
-	reader := bufio.NewReader(socket)
+	head := &headLimit{conn: socket, remaining: maxResponseHead}
+	reader := bufio.NewReader(head)
 	response, err := http.ReadResponse(reader, nil)
+	if head.exceeded {
+		return nil, fmt.Errorf("actioncable: the server's response head is longer than %d bytes", maxResponseHead)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("actioncable: reading upgrade response: %w", err)
 	}
 	defer response.Body.Close()
+	head.lift()
 
 	if err := verifyUpgrade(response, key); err != nil {
 		return nil, err
@@ -171,6 +183,38 @@ func (t *WebSocketTransport) upgrade(ctx context.Context, socket net.Conn, endpo
 		maxMessageSize: or(t.MaxMessageSize, 8<<20),
 	}, nil
 }
+
+// headLimit reads from the socket, refusing to go past remaining bytes until
+// lift is called. The bufio.Reader over it reads the response head and then the
+// frames, so the cap lifts rather than being swapped out: a frame that arrived
+// with the head is already in the buffer, and stays there.
+type headLimit struct {
+	conn      net.Conn
+	remaining int
+	lifted    bool
+	exceeded  bool
+}
+
+func (h *headLimit) Read(p []byte) (int, error) {
+	if h.lifted {
+		return h.conn.Read(p)
+	}
+	if h.remaining <= 0 {
+		h.exceeded = true
+		return 0, errResponseHeadTooLong
+	}
+	if len(p) > h.remaining {
+		p = p[:h.remaining]
+	}
+	n, err := h.conn.Read(p)
+	h.remaining -= n
+
+	return n, err
+}
+
+func (h *headLimit) lift() { h.lifted = true }
+
+var errResponseHeadTooLong = errors.New("actioncable: response head too long")
 
 func writeUpgradeRequest(socket net.Conn, endpoint *url.URL, key string, options DialOptions) error {
 	header := options.Header.Clone()

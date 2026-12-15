@@ -58,6 +58,29 @@ func WithStopOnError(stop func(error) bool) Option {
 	return func(c *Client) { c.stopOnError = stop }
 }
 
+// WithDevelopmentHosts names hosts the client may send a Cookie or an
+// Authorization header to over plain ws:// or http://, the way it already may
+// to localhost: for a development server reached by a LAN name, e.g.
+//
+//	actioncable.WithDevelopmentHosts("cable.myapp.test")
+//
+// Set it only in development builds. It is code-only by design: there is no
+// environment variable for it. Each entry is a bare host, matched exactly and
+// without regard to ASCII case against the URL's host, whatever the port: no
+// scheme, port, path, userinfo, or wildcard, and a listed host does not admit
+// its subdomains. An entry that isn't a bare host matches nothing. Repeated
+// options add to the set.
+func WithDevelopmentHosts(hosts ...string) Option {
+	return func(c *Client) {
+		if c.developmentHosts == nil {
+			c.developmentHosts = map[string]bool{}
+		}
+		for _, host := range hosts {
+			c.developmentHosts[asciiLower(host)] = true
+		}
+	}
+}
+
 // WithCookie is shorthand for sending one Cookie header.
 func WithCookie(cookie string) Option {
 	return func(c *Client) { c.setHeader("Cookie", cookie) }
