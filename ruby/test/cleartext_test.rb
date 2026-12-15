@@ -13,6 +13,7 @@ class CleartextTest < CableTest
       "WS://cable.example.com/cable",
       "ws://localhost.evil.com/cable",
       "ws://localhost@evil.com/cable",
+      "ws://evil.com\\@localhost/cable",
       "ws://127.0.0.1.evil.com/cable",
       "ws://localhost./cable",
       "ws://[::1].evil.com/cable",
