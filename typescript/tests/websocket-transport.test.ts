@@ -1,4 +1,5 @@
 import { inspect } from "node:util";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ActionCableError,
@@ -121,6 +122,23 @@ describe("WebSocketTransport", () => {
     const url = "ws://user:SECRET-PASSWORD@cable.example.com/cable?token=SECRET-TOKEN";
     const transport = new WebSocketTransport((refused) => {
       throw new DOMException(`The URL '${refused}' is invalid.`, "SyntaxError");
+    });
+
+    const error = await failure(transport.dial(url));
+
+    expect(error).toBeInstanceOf(ActionCableError);
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
+  });
+
+  it("keeps the URL out of a refusal from another realm's WebSocket", async () => {
+    const url = "ws://user:SECRET-PASSWORD@cable.example.com/cable?token=SECRET-TOKEN";
+    const transport = new WebSocketTransport((refused) => {
+      const error: unknown = runInNewContext("new SyntaxError(message)", {
+        message: `The URL '${refused}' is invalid.`,
+      });
+      expect(error).not.toBeInstanceOf(Error);
+      throw error;
     });
 
     const error = await failure(transport.dial(url));

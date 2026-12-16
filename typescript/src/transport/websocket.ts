@@ -54,7 +54,9 @@ export interface WebSocketLike {
 /**
  * Builds the socket, and passes on the platform's refusal of a URL without
  * naming it: a browser's `SyntaxError` quotes the URL whole, and an Action
- * Cable URL often carries a token in its query.
+ * Cable URL often carries a token in its query. The error is known by its name
+ * alone, since one from another realm's `WebSocket`, an iframe's say, is no
+ * instance of this realm's `Error`.
  */
 function open(
   build: (url: string, subprotocols: string[]) => WebSocketLike,
@@ -64,7 +66,7 @@ function open(
   try {
     return build(url, subprotocols);
   } catch (error) {
-    if (error instanceof Error && error.name === "SyntaxError") {
+    if ((error as { name?: unknown } | null | undefined)?.name === "SyntaxError") {
       throw new ActionCableError("actioncable: the platform's WebSocket refused the cable URL");
     } else {
       throw error;
