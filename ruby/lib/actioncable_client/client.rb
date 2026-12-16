@@ -21,6 +21,10 @@ module ActionCableClient
     # How many messages a subscription buffers before it starts dropping them.
     MESSAGE_BUFFER = 64
 
+    # Raised in the connection thread to end a dial nobody wants any more.
+    class DialInterrupted < Error; end
+    private_constant :DialInterrupted
+
     attr_reader :url
 
     # Builds a client for an Action Cable endpoint, typically wss://host/cable.
@@ -281,7 +285,9 @@ module ActionCableClient
           raise failure_locked if @stopped
           raise AlreadyConnectedError if @thread
 
-          @thread = Thread.new { run }
+          # The thread inherits the mask, so only a dial is ever interrupted,
+          # however late the interrupt lands.
+          @thread = Thread.handle_interrupt(DialInterrupted => :never) { Thread.new { run } }
         end
       end
 
@@ -358,7 +364,11 @@ module ActionCableClient
         headers = dial_header
         stop_and_raise(CleartextCredentialsError.new) unless Cleartext.permits?(url, headers, @development_hosts)
 
-        @transport.dial(url, subprotocols: subprotocols + [ Protocol::UNSUPPORTED ], headers: headers)
+        # Only where it blocks, so nothing is interrupted between opening a
+        # socket and holding on to it.
+        Thread.handle_interrupt(DialInterrupted => :on_blocking) do
+          @transport.dial(url, subprotocols: subprotocols + [ Protocol::UNSUPPORTED ], headers: headers)
+        end
       rescue StandardError => error
         raise failed(error)
       end
@@ -432,8 +442,12 @@ module ActionCableClient
         end
       end
 
+      # Takes up a connection, unless the client stopped while it was opening:
+      # whoever stopped it found no connection to hang up.
       def adopt(connection, protocol)
         @mutex.synchronize do
+          raise failure_locked if @stopped
+
           @connection = connection
           @protocol = protocol
         end
@@ -729,7 +743,10 @@ module ActionCableClient
         end
 
         connection&.close
-        thread.join unless thread == Thread.current
+        unless thread == Thread.current
+          thread.raise(DialInterrupted, "the client stopped while it was dialing")
+          thread.join
+        end
 
         failure
       end
