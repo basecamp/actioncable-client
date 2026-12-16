@@ -1,0 +1,277 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so an advisory published against a lockfile nobody touched still
+  # fails a run someone sees.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+# A new push to a pull request cancels that PR's older run. Other events group
+# on the run id, so no push to main or scheduled run is ever cancelled.
+concurrency:
+  group: security-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+# One job per ecosystem. Every audit fails on any known vulnerability in a
+# version the lockfile (or, for Kotlin, Gradle's resolution) pins, dev and test
+# dependencies included, whatever its severity. An exception goes in that
+# tool's own ignore file with a reason and an expiry. Each tool is pinned by
+# version; its advisory data is fetched live at scan time. Swift has no job:
+# the package has no dependencies to audit.
+jobs:
+  govulncheck:
+    name: Go Vulnerability Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The newest supported Go, not go.mod's `go 1.24`. The directive is the
+      # oldest toolchain the module builds on; the standard library an app
+      # links is its own toolchain's, and Go 1.24 no longer gets security
+      # fixes. Scanning on it would report every standard-library advisory
+      # since, none of which this module can fix.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache-dependency-path: go/go.sum
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 # zizmor: ignore[adhoc-packages] -- the auditing tool itself, pinned; it has no place in the module's go.mod
+
+      - name: Run govulncheck
+        run: govulncheck ./...
+
+  # govulncheck reports only what the module's code reaches, and it doesn't
+  # follow the imports of in-package _test.go files (golang/go#80601), which is
+  # where testify is used. This fails on any known vulnerability in a version
+  # go.mod requires, reached or not.
+  go-module-graph:
+    name: Go Module Graph Vulnerabilities
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The release binary, pinned by version and by its own SHA-256, so a
+      # re-tagged release can't change what runs here.
+      - name: Install osv-scanner
+        env:
+          OSV_SCANNER_VERSION: '2.7.1'
+          OSV_SCANNER_SHA256: 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8'
+        run: |
+          bin="$RUNNER_TEMP/osv-scanner"
+          curl -sSfL -o "$bin" "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${bin}" | sha256sum --check --strict
+          chmod +x "$bin"
+
+      # Go call analysis is switched off: a finding it marks uncalled wouldn't
+      # fail the scan, which is the blind spot this job exists to close. -L
+      # fails the scan if go.mod isn't there to read.
+      - name: Scan go.mod for known vulnerabilities
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source \
+            --x-no-default-plugins --x-plugins go/gomod \
+            --no-call-analysis=go -L go/go.mod
+
+  npm-audit:
+    name: npm Audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+
+      # npm audit reads package-lock.json, so nothing is installed and no
+      # package's install script runs.
+      - name: Run npm audit
+        run: npm audit
+
+  pip-audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+
+      # uv.lock as a hashed requirements file under $RUNNER_TEMP, the dev group
+      # included. pip-audit reads it and installs nothing from it. --locked
+      # fails if uv.lock no longer matches pyproject.toml, where --frozen
+      # would audit the stale lock (and `uv run` in the Python job would
+      # quietly re-lock). The environment markers are cut, because pip-audit
+      # drops a requirement whose marker this runner doesn't match, such as
+      # colorama's `sys_platform == 'win32'`: every locked pin is audited,
+      # whichever platform installs it.
+      - name: Export the locked dependencies
+        run: |
+          uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/python-locked.txt"
+          sed -E 's/ ; [^\\]*/ /' "$RUNNER_TEMP/python-locked.txt" > "$RUNNER_TEMP/python-requirements.txt"
+
+      - name: Run pip-audit
+        run: uvx --from 'pip-audit==2.10.0' pip-audit --disable-pip --require-hashes -r "$RUNNER_TEMP/python-requirements.txt"
+
+  bundler-audit:
+    name: Bundler Audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ruby
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # bundle-audit reads Gemfile.lock, so the bundle itself isn't installed.
+      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        with:
+          ruby-version: '3.3'
+          bundler: none
+
+      - name: Install bundler-audit
+        run: gem install bundler-audit --version 0.9.3 --no-document # zizmor: ignore[adhoc-packages] -- the auditing tool itself, pinned; in the gemspec it would make the gem under audit depend on its auditor
+
+      - name: Run bundler-audit
+        run: bundle-audit check --update
+
+  # The Kotlin build commits no lockfile, so the scan reads the versions Gradle
+  # resolves: the runtime and test runtime classpaths of both published
+  # modules, written as gradle.lockfile files under $RUNNER_TEMP, outside the
+  # checkout. The init script fails if a module leaves a dependency unresolved
+  # or resolves no kotlinx-coroutines-core, so a partial or empty resolution
+  # can't pass. Build plugins aren't on those classpaths and aren't scanned.
+  osv-kotlin:
+    name: Dependency Audit (Kotlin)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: kotlin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        with:
+          cache-provider: basic
+          build-root-directory: kotlin
+          # The Kotlin job in test.yml writes the Gradle cache; this one reads it.
+          cache-read-only: true
+
+      - name: Install osv-scanner
+        env:
+          OSV_SCANNER_VERSION: '2.7.1'
+          OSV_SCANNER_SHA256: 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8'
+        run: |
+          bin="$RUNNER_TEMP/osv-scanner"
+          curl -sSfL -o "$bin" "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  ${bin}" | sha256sum --check --strict
+          chmod +x "$bin"
+
+      - name: Resolve the client's JVM dependencies
+        run: |
+          ./gradlew --init-script gradle/resolved-dependencies.init.gradle.kts \
+            -PresolvedDependenciesDir="$RUNNER_TEMP/kotlin-dependencies" writeResolvedDependencies
+
+      # Exits nonzero on any finding, and on finding no gradle.lockfile.
+      - name: Scan the resolved dependencies for known vulnerabilities
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source --recursive \
+            --x-no-default-plugins --x-plugins java/gradlelockfile \
+            "$RUNNER_TEMP/kotlin-dependencies"
+
+  # The same `cargo deny check` that `make rust-check` runs on every pull
+  # request in test.yml. It is here for the weekly schedule.
+  cargo-deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust/rust-toolchain.toml's channel.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: '1.98.1'
+
+      - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2.87.9
+        with:
+          tool: cargo-deny@0.20.2
+
+      - name: Run cargo deny
+        run: make -C rust deny
+
+  # Every commit HEAD reaches, not only the tree: a credential committed and
+  # then removed is still public. `-m` diffs each merge commit against each of
+  # its parents, so a credential added while resolving a merge is scanned too
+  # (gitleaks' `git log -p` shows no merge diffs otherwise). The default rules
+  # find nothing in this history, so there is no .gitleaks.toml. Findings print
+  # redacted, since these logs are public.
+  secrets:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: '8.30.1'
+          GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+        run: |
+          tarball="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -sSfL -o "$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum --check --strict
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" gitleaks
+
+      - name: Scan history for secrets
+        run: '"$RUNNER_TEMP/gitleaks" git --log-opts="-m HEAD" --redact --no-banner .'
