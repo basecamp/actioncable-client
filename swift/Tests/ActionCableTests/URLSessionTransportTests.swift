@@ -430,6 +430,38 @@ final class URLSessionTransportTests: XCTestCase {
         peer.hangUp()
     }
 
+    func testCloseStopsADialTheServerNeverAnswers() async throws {
+        let server = try start(.silence)
+        let client = newTestClient(URLSessionTransport(handshakeTimeout: 60), url: server.url())
+        let connected = Recorded<Result<Void, any Error>>()
+        let closed = Recorded<Bool>()
+
+        Task {
+            do {
+                try await client.connect()
+                connected.record(.success(()))
+            } catch {
+                connected.record(.failure(error))
+            }
+        }
+        let peer = try await server.accept()
+        Task {
+            await client.close()
+            closed.record(true)
+        }
+
+        let returned = await closed.next()
+        let outcome = await connected.next()
+        // Lets go of a dial that outlasted the close, so it fails this test alone.
+        peer.hangUp()
+
+        XCTAssertNotNil(returned, "close waited for the server to answer the upgrade")
+        guard case .failure(let error) = outcome else {
+            return XCTFail("connect came to \(String(describing: outcome)), not the close")
+        }
+        assertCable(error, .closed)
+    }
+
     func testWebSocketTransportKeepsTheURLOutOfAParseFailure() async throws {
         let url = "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN"
 
