@@ -49,6 +49,8 @@ async fn the_client_refuses_credentials_over_cleartext() {
         "ws://127.0.0.1.evil.com/cable",
         "ws://localhost./cable",
         "ws://[::1].evil.com/cable",
+        "ws://[2001:db8::1%25eth0.localhost]:3000/cable",
+        "ws://evil.com%2F.localhost/cable",
         "ws://localhost.evil.com:3000/cable?host=localhost",
         "ws://localhost:bad port/cable",
         // The url crate folds each of these to a loopback name; the host as written is not

@@ -32,6 +32,8 @@ class CleartextTest {
                 "ws://127.0.0.1.evil.com/cable",
                 "ws://localhost./cable",
                 "ws://[::1].evil.com/cable",
+                "ws://[2001:db8::1%25eth0.localhost]:3000/cable",
+                "ws://evil.com%2F.localhost/cable",
                 "ws://localhost.evil.com:3000/cable?host=localhost",
                 "ws://localhost:bad port/cable",
                 // A WHATWG parser reads evil.com here, a last-@ splitter localhost.

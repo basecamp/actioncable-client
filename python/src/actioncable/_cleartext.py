@@ -140,8 +140,12 @@ def _permits_cleartext_host(host: str, development_hosts: frozenset[str]) -> boo
 def _is_loopback_host(host: str) -> bool:
     """Whether an ASCII-lowercased host is localhost, a name under .localhost
     (RFC 6761), or a loopback literal. The comparison is exact: a trailing dot,
-    a suffix, or a lookalike is some other host."""
-    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+    a suffix, or a lookalike is some other host. A name holds no colon and no
+    percent sign: with one, the host is an IPv6 literal whose zone ends in
+    .localhost, or an escape another parser may decode."""
+    return host in ("localhost", "127.0.0.1", "::1") or (
+        host.endswith(".localhost") and ":" not in host and "%" not in host
+    )
 
 
 def ascii_lower(text: str) -> str:
