@@ -54,9 +54,12 @@ module ActionCableClient
 
     # Whether an ASCII-lowercased host is localhost, a name under .localhost
     # (RFC 6761), or a loopback literal. The comparison is exact: a trailing
-    # dot, a suffix, or a lookalike is some other host.
+    # dot, a suffix, or a lookalike is some other host. A name holds no colon
+    # and no percent sign: with one, the host is an IPv6 literal whose zone
+    # ends in .localhost, or an escape another parser may decode.
     def loopback?(host)
-      host == "localhost" || host == "127.0.0.1" || host == "::1" || host.end_with?(".localhost")
+      host == "localhost" || host == "127.0.0.1" || host == "::1" ||
+        (host.end_with?(".localhost") && !host.match?(/[:%]/))
     end
 
     # Lowercases hosts in ASCII alone. String#downcase folds U+212A KELVIN SIGN

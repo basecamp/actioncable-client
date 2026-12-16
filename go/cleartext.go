@@ -79,10 +79,12 @@ func permitsCleartextHost(host string, developmentHosts map[string]bool) bool {
 
 // isLoopbackHost reports whether an ASCII-lowercased host is localhost, a name
 // under .localhost (RFC 6761), or a loopback literal. The comparison is exact: a
-// trailing dot, a suffix, or a lookalike is some other host.
+// trailing dot, a suffix, or a lookalike is some other host. A name holds no colon
+// and no percent sign: with one, the host is an IPv6 literal whose zone ends in
+// .localhost, or an escape another parser may decode.
 func isLoopbackHost(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1" ||
-		strings.HasSuffix(host, ".localhost")
+		(strings.HasSuffix(host, ".localhost") && !strings.ContainsAny(host, ":%"))
 }
 
 // asciiLower lowercases s in ASCII alone. strings.ToLower folds U+212A KELVIN
