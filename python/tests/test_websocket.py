@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -13,6 +15,7 @@ from actioncable import (
     SUBPROTOCOL_V1_JSON,
     ActionCableError,
     Client,
+    ClosedError,
     CloseError,
     Conn,
     DialOptions,
@@ -335,6 +338,69 @@ async def test_web_socket_transport_refuses_an_oversized_response_head() -> None
     finally:
         server.close()
         await server.wait_closed()
+
+
+async def test_web_socket_transport_gives_up_on_a_server_that_never_answers() -> None:
+    async with silent_server() as (url, _):
+        dialing = start(WebSocketTransport(handshake_timeout=0.2).dial(url, DialOptions()))
+
+        with pytest.raises(TimeoutError):
+            await outcome(dialing)
+
+
+async def test_web_socket_transport_stops_dialing_when_cancelled() -> None:
+    async with silent_server() as (url, asked):
+        dialing = start(WebSocketTransport(handshake_timeout=60.0).dial(url, DialOptions()))
+        async with asyncio.timeout(WAIT):
+            await asked.wait()
+        dialing.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await outcome(dialing)
+
+
+async def test_close_stops_a_dial_the_server_never_answers() -> None:
+    async with silent_server() as (url, asked):
+        client = Client(url, transport=WebSocketTransport(handshake_timeout=60.0))
+        connecting = start(client.connect())
+        async with asyncio.timeout(WAIT):
+            await asked.wait()
+
+        await outcome(start(client.close()))
+        with pytest.raises(ClosedError):
+            await outcome(connecting)
+
+
+@contextlib.asynccontextmanager
+async def silent_server() -> AsyncIterator[tuple[str, asyncio.Event]]:
+    """A server that reads an upgrade request and never answers it, and the
+    event that says it has read one."""
+    asked = asyncio.Event()
+
+    async def read_and_wait(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            asked.set()
+            await reader.read()
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(read_and_wait, "127.0.0.1", 0)
+    try:
+        yield f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/cable", asked
+    finally:
+        server.close()
+
+
+async def outcome(task: asyncio.Task[Any]) -> Any:
+    """What a task that should have ended by now came to. One that hangs is
+    left behind and fails its test."""
+    done, _ = await asyncio.wait([task], timeout=WAIT)
+    assert done, "it outlasted what should have ended it"
+
+    return task.result()
 
 
 async def dial(server: TestServer, options: DialOptions, transport: WebSocketTransport | None = None) -> Conn:

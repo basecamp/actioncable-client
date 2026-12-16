@@ -35,7 +35,7 @@ from actioncable import (
     UnsubscribedError,
     UnsupportedSubprotocolError,
 )
-from actioncable.testing import FakeProtocol, FakeTransport
+from actioncable.testing import WAIT, FakeProtocol, FakeTransport
 
 FAST = (0.001, 0.001)
 
@@ -474,6 +474,23 @@ async def test_close_before_connect_leaves_the_client_dead(transport: FakeTransp
         await client.connect()
     assert not client.connected, "a client closed before it started reports itself connected"
     await transport.refuse_dial()
+
+
+async def test_close_straight_after_connect_ends_both(transport: FakeTransport) -> None:
+    for _ in range(50):
+        # Not through new_client, whose teardown closes the client again.
+        client = Client("wss://cable.example.com/cable", transport=transport)
+
+        connecting, closing = start(client.connect()), start(client.close())
+
+        _, waiting = await asyncio.wait([connecting, closing], timeout=WAIT)
+        for task in waiting:
+            task.cancel()
+        assert not waiting, "connect or close never returned"
+        assert isinstance(connecting.exception(), ClosedError)
+        assert closing.exception() is None
+        async with asyncio.timeout(WAIT):
+            await client.done()
 
 
 async def test_close_from_on_disconnected(transport: FakeTransport, new_client: NewClient) -> None:
