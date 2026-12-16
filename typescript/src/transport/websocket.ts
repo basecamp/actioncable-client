@@ -4,6 +4,14 @@ import { MessageQueue } from "../internal/message-queue.js";
 import { whenAborted } from "../internal/signal.js";
 import type { Connection, DialOptions, StatusCloser, TransferOptions } from "../transport.js";
 
+export interface WebSocketTransportOptions {
+  /**
+   * Bounds the wait for the connection to open, in milliseconds. Defaults to
+   * ten seconds.
+   */
+  handshakeTimeout?: number;
+}
+
 /**
  * The platform's own `WebSocket`, behind the transport interface. It is the
  * default in a browser and in any runtime that isn't Node, and the one to
@@ -17,16 +25,24 @@ import type { Connection, DialOptions, StatusCloser, TransferOptions } from "../
  * `NodeTransport` where headers are allowed.
  */
 export class WebSocketTransport {
-  /** Builds the socket. Swap it to use a `WebSocket` polyfill. */
+  readonly #handshakeTimeout: number;
+
+  /** `open` builds the socket. Swap it to use a `WebSocket` polyfill. */
   constructor(
     private readonly open: (url: string, subprotocols: string[]) => WebSocketLike = openGlobal,
-  ) {}
+    options: WebSocketTransportOptions = {},
+  ) {
+    this.#handshakeTimeout = options.handshakeTimeout ?? 10_000;
+  }
 
   async dial(url: string, options: DialOptions = {}): Promise<Connection> {
+    // Before the socket is built, since building it is what starts the request.
+    options.signal?.throwIfAborted();
+
     const socket = open(this.open, url, options.subprotocols ?? []);
     const connection = new WebSocketConnection(socket);
 
-    await connection.opened(options.signal);
+    await connection.opened(this.#handshakeTimeout, options.signal);
 
     return connection;
   }
@@ -110,10 +126,14 @@ class WebSocketConnection implements StatusCloser {
     });
   }
 
-  async opened(signal?: AbortSignal): Promise<void> {
-    signal?.throwIfAborted();
-
+  async opened(handshakeTimeout: number, signal?: AbortSignal): Promise<void> {
     const { aborted, cancel } = whenAborted(signal);
+    // A timer rather than `AbortSignal.timeout`, which not every runtime this
+    // transport is for has.
+    const timer = setTimeout(
+      () => this.#open.resolve(timedOut(handshakeTimeout)),
+      handshakeTimeout,
+    );
     try {
       const failure = await Promise.race([
         this.#open.promise,
@@ -125,6 +145,7 @@ class WebSocketConnection implements StatusCloser {
         throw failure;
       }
     } finally {
+      clearTimeout(timer);
       cancel();
     }
   }
@@ -152,6 +173,16 @@ class WebSocketConnection implements StatusCloser {
     }
     this.#incoming.fail(new CloseError(code, reason));
   }
+}
+
+/** Named as the platform names a timeout, so `error.name` tells it apart here as it does under `NodeTransport`. */
+function timedOut(milliseconds: number): Error {
+  const error = new ActionCableError(
+    `actioncable: the connection did not open within ${milliseconds}ms`,
+  );
+  error.name = "TimeoutError";
+
+  return error;
 }
 
 function text(data: unknown): string {

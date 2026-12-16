@@ -334,6 +334,15 @@ import { Client, WebSocketTransport } from "@37signals/actioncable";
 const client = new Client(url, { transport: new WebSocketTransport() });
 ```
 
+Both give up on a server that hasn't answered the upgrade after ten seconds, and
+the client dials again. `handshakeTimeout`, in milliseconds, changes that. On
+`WebSocketTransport` it goes in the second argument, after the function that
+builds the socket:
+
+```ts
+new WebSocketTransport(undefined, { handshakeTimeout: 5_000 });
+```
+
 `NodeTransport` takes a few knobs of its own — `handshakeTimeout`,
 `writeTimeout`, `maxMessageSize` (8 MB by default), and the options passed
 through to `net.connect` and `tls.connect`:
