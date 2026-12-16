@@ -589,6 +589,8 @@ async def test_origin_defaults_to_the_cable_url() -> None:
         "wss://cable.example.com/cable": "https://cable.example.com",
         "ws://cable.example.com:3000/cable": "http://cable.example.com:3000",
         "wss://cable.example.com:8443/cable": "https://cable.example.com:8443",
+        "wss://user:pass@cable.example.com/cable": "https://cable.example.com",
+        "ws://[::1]:3000/cable": "http://[::1]:3000",
     }
 
     # Rails compares Origin against the host it serves on, and turns down a

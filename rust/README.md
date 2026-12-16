@@ -311,6 +311,23 @@ let client = Client::builder("wss://example.com/cable")
 because the wrapped error is held behind an `Arc`, and a `source` walk hands back the `Arc`
 rather than what is in it.
 
+A `Cookie` or an `Authorization` header goes only over `wss://` (or `https://`), or over
+plain `ws://` (or `http://`) to a loopback host: `localhost`, a name under `.localhost`,
+`127.0.0.1` or `[::1]`, matched exactly. Anywhere else the client stops with
+`Error::CleartextCredentials` rather than send it in cleartext. A development server
+reached by another name can be listed, in code and only in development builds:
+
+```rust,no_run
+# use actioncable::Client;
+let client = Client::builder("ws://cable.myapp.test:3000/cable")
+    .cookie("_session_id=...")
+    .development_hosts(["cable.myapp.test"])
+    .build();
+```
+
+Log lines and errors name the cable URL by its scheme, host and path only, never its
+userinfo, query or fragment, where a token often rides.
+
 Rails also checks the `Origin` header and rejects a request that doesn't carry one. By
 default, the `Origin` is set to the server's URL, so `wss://example.com/cable` sends
 `https://example.com`.
@@ -588,6 +605,17 @@ The behavior is the Go client's. What the language moved:
   object whether it also implements something else.
 - **Header injection can't happen.** A header is an `http::HeaderValue` as soon as it is
   given, so the Go client's escaping on the way out is a `build` failure here instead.
+- **A cleartext host is read twice.** The `url` crate folds a host as it parses it: IDNA
+  turns U+212A KELVIN SIGN into `k` and a fullwidth letter into its ASCII one, and it
+  decodes percent escapes and reads `0x7f.1` as `127.0.0.1`. So a credential goes over
+  `ws://` only when `url` and `http::Uri`, which takes the host as written, agree on it.
+  Go keeps the host as written, so it refuses those spellings too.
+- **The upgrade head's cap is tungstenite's.** tokio-tungstenite owns the handshake, and
+  tungstenite 0.30 already stops reading a response head past 64 KiB (or past too many
+  small packets), with `Error::Transport` wrapping its `AttackAttempt`, not Go's message.
+  tungstenite also logs the whole upgrade request, headers included, through the `log`
+  crate at trace level; it reaches a `tracing` subscriber only through a `log` bridge, so
+  leave that crate's trace level off where credentials matter.
 - **Handles are clones, not separate subscriptions.** Cloning a `Subscription` shares one
   stream; subscribing twice to the same identifier is what gives two.
 

@@ -24,6 +24,8 @@ type Client struct {
 	stopOnError func(error) bool
 	logger      Logger
 
+	developmentHosts map[string]bool
+
 	staleAfter     time.Duration
 	subscribeRetry time.Duration
 	initialBackoff time.Duration
@@ -368,7 +370,7 @@ func (c *Client) run(ctx context.Context) {
 	for {
 		err := c.session(ctx)
 		if err != nil && !c.isStopped() {
-			c.logger.Printf("actioncable: connection to %s ended: %v", c.url, err)
+			c.logger.Printf("actioncable: connection to %s ended: %v", redactURL(c.url), err)
 		}
 
 		if c.isStopped() || ctx.Err() != nil {
@@ -392,6 +394,10 @@ func (c *Client) session(ctx context.Context) error {
 	header, err := c.dialHeader(ctx)
 	if err != nil {
 		return c.failed(ctx, err)
+	}
+
+	if err := checkCleartextCredentials(c.url, header, c.developmentHosts); err != nil {
+		return c.stop(err)
 	}
 
 	conn, err := c.transport.Dial(ctx, c.url, DialOptions{

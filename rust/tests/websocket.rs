@@ -10,13 +10,18 @@
 
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use actioncable::test_support::{WAIT, quote};
-use actioncable::{Client, Conn, Error, SUBPROTOCOL_V1_JSON};
+use actioncable::{
+    Client, Conn, DialOptions, Error, SUBPROTOCOL_V1_JSON, Transport, WebSocketTransport,
+};
 use http::{HeaderMap, HeaderValue};
 use support::peer::{OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT, TestServer};
 use support::{room, within};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Error as TungsteniteError;
 
 #[tokio::test]
 async fn the_transport_negotiates_the_subprotocol() {
@@ -404,6 +409,59 @@ async fn the_client_runs_over_the_real_transport() {
 
     client.close().await;
     assert!(within(subscription.next()).await.is_none());
+}
+
+#[tokio::test]
+async fn the_transport_keeps_the_url_out_of_a_parse_failure() {
+    let dialed = WebSocketTransport::new()
+        .dial(
+            "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN",
+            DialOptions::default(),
+        )
+        .await;
+
+    let error = dialed.err().expect("expected the URL to be refused");
+    let message = format!("{error} {error:?}");
+    assert!(!message.contains("SECRET"), "{message}");
+    assert!(!message.contains("cable.example.com"), "{message}");
+}
+
+/// tungstenite caps the head itself, at 64 KiB, and reports it as an attack attempt; the
+/// Go client's cap is its own, with its own message.
+#[tokio::test]
+async fn the_transport_refuses_an_oversized_response_head() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let _serving = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let _sent = socket
+            .write_all(b"HTTP/1.1 101 Switching Protocols\r\n")
+            .await;
+        let padding = format!("X-Padding: {}\r\n", "a".repeat(1000));
+        while socket.write_all(padding.as_bytes()).await.is_ok() {}
+    });
+
+    let started = Instant::now();
+    let dialed = WebSocketTransport::new()
+        .handshake_timeout(Duration::from_secs(30))
+        .dial(&format!("ws://{address}/cable"), DialOptions::default())
+        .await;
+
+    let error = dialed
+        .err()
+        .expect("expected the endless head to be refused");
+    assert!(
+        matches!(&error, Error::Transport(_))
+            && error
+                .cause()
+                .and_then(|cause| cause.downcast_ref::<TungsteniteError>())
+                .is_some_and(|cause| matches!(cause, TungsteniteError::AttackAttempt)),
+        "{error:?}"
+    );
+    assert!(
+        started.elapsed() < WAIT,
+        "expected the cap, not the handshake timeout, to end the dial"
+    );
 }
 
 fn offering(subprotocols: &[&str]) -> Vec<String> {

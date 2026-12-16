@@ -115,6 +115,20 @@ export class StaleConnectionError extends ActionCableError {
   }
 }
 
+/**
+ * The client stopped rather than send a `Cookie` or an `Authorization` header
+ * over plain `ws://` or `http://` to a host that is neither loopback nor one
+ * `developmentHosts` lists. Retrying won't fix that, so the client stops. Use
+ * `wss://`.
+ */
+export class CleartextCredentialsError extends ActionCableError {
+  constructor() {
+    super(
+      "actioncable: refusing to send credentials over ws:// or http:// to a host that is not loopback or a development host",
+    );
+  }
+}
+
 /** A subscription's `error` after `unsubscribe`. */
 export class UnsubscribedError extends ActionCableError {
   constructor() {

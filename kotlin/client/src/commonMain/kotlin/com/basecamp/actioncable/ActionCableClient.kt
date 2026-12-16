@@ -72,6 +72,16 @@ import kotlin.time.Duration.Companion.seconds
  *   Half a second, like the JavaScript client's guarantor.
  * @param messageBuffer how many messages a subscription buffers before it
  *   starts dropping them.
+ * @param developmentHosts hosts the client may send a Cookie or an
+ *   Authorization header to over plain ws:// or http://, the way it already
+ *   may to localhost: for a development server reached by a LAN name, e.g.
+ *   `listOf("cable.myapp.test")`. Set it only in development builds. It is
+ *   code-only by design: there is no environment variable for it. Each entry is
+ *   a bare host, matched exactly and without regard to ASCII case against the
+ *   URL's host, whatever the port: no scheme, port, path, userinfo, or
+ *   wildcard, and a listed host does not admit its subdomains. An entry that
+ *   isn't a bare host matches nothing. Anywhere else a credential over
+ *   cleartext stops the client with a [CleartextCredentialsException].
  */
 class ActionCableClient(
     val url: String,
@@ -90,8 +100,10 @@ class ActionCableClient(
     private val maxAttempts: Int = 0,
     private val subscribeRetry: Duration = 500.milliseconds,
     private val messageBuffer: Int = 64,
+    developmentHosts: Collection<String> = emptyList(),
 ) {
     private val protocols = additionalProtocols + protocols
+    private val developmentHosts = developmentHosts.map(::asciiLowercase).toSet()
     private val headers = assumedOrigin(headers.withOptional("Cookie", cookie).withOptional("Origin", origin))
 
     /**
@@ -162,7 +174,8 @@ class ActionCableClient(
      * Why the client stopped, and null while it is still running or has yet to
      * be started. It is a [ClosedException], a [GaveUpException], an
      * [UnsupportedSubprotocolException], a [NoProtocolsException], a
-     * [DisconnectException], an error [stopOnError] recognized, or a
+     * [CleartextCredentialsException], a [DisconnectException], an error
+     * [stopOnError] recognized, or a
      * [ConnectCancelledException] from a connect that was cut short.
      */
     val error: Throwable? get() = if (stopped) failureOrClosed() else null
@@ -347,7 +360,7 @@ class ActionCableClient(
             cancellation
         } else {
             awaitStopped()
-            CancellationException("actioncable: connecting to $url", abandoned)
+            CancellationException("actioncable: connecting to ${redactedUrl(url)}", abandoned)
         }
     }
 
@@ -375,7 +388,7 @@ class ActionCableClient(
             while (coroutineContext.isActive) {
                 val ended = session()
                 if (ended != null && !stopped) {
-                    logger.log("actioncable: connection to $url ended: $ended")
+                    logger.log("actioncable: connection to ${redactedUrl(url)} ended: $ended")
                 }
                 if (stopped) {
                     break
@@ -410,6 +423,10 @@ class ActionCableClient(
             } catch (refused: Throwable) {
                 return failed(refused)
             }
+
+        if (refusesCleartextCredentials(url, headers, developmentHosts)) {
+            return stop(CleartextCredentialsException())
+        }
 
         val conn =
             try {
@@ -804,7 +821,15 @@ private fun Headers.withOptional(name: String, value: String?): Headers = if (va
 
 internal fun originOf(rawUrl: String): String? {
     val scheme = rawUrl.substringBefore("://", missingDelimiterValue = "").lowercase()
-    val host = rawUrl.substringAfter("://", missingDelimiterValue = "").substringBefore("/").substringBefore("?")
+    // The authority up to the path, query or fragment, less any userinfo,
+    // which has no place in an Origin and would put a password on the wire.
+    val host =
+        rawUrl
+            .substringAfter("://", missingDelimiterValue = "")
+            .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+            .substringAfterLast("@")
     if (host.isEmpty()) {
         return null
     }

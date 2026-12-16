@@ -388,4 +388,81 @@ final class URLSessionTransportTests: XCTestCase {
         let closes = try await peer.closeFrames(timeout: 0.5)
         XCTAssertEqual(closes, 1, "expected exactly one close frame in reply")
     }
+
+    func testWebSocketTransportGivesUpOnAServerThatNeverAnswers() async throws {
+        let url = try start(.silence).url()
+        let outcome = Recorded<Result<String, any Error>>()
+
+        Task {
+            do {
+                let connection = try await URLSessionTransport(handshakeTimeout: 0.2)
+                    .dial(url: url, options: DialOptions())
+                outcome.record(.success(connection.subprotocol))
+            } catch {
+                outcome.record(.failure(error))
+            }
+        }
+
+        guard case .failure(let error) = await outcome.next() else {
+            return XCTFail("the dial outlasted its handshake timeout")
+        }
+        XCTAssertEqual((error as? URLError)?.code, .timedOut, "\(error)")
+    }
+
+    func testWebSocketTransportStopsDialingWhenCancelled() async throws {
+        let server = try start(.silence)
+        let url = server.url()
+        let outcome = Recorded<String>()
+
+        let dialing = Task {
+            do {
+                _ = try await URLSessionTransport().dial(url: url, options: DialOptions())
+                outcome.record("connected")
+            } catch {
+                outcome.record(error is CancellationError ? "cancelled" : "\(error)")
+            }
+        }
+        let peer = try await server.accept()
+        dialing.cancel()
+
+        let ended = await outcome.next()
+        XCTAssertEqual(ended, "cancelled")
+        peer.hangUp()
+    }
+
+    func testWebSocketTransportKeepsTheURLOutOfAParseFailure() async throws {
+        let url = "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN"
+
+        await assertThrows(try await URLSessionTransport().dial(url: url, options: DialOptions())) { error in
+            for text in ["\(error)", error.localizedDescription] {
+                XCTAssertFalse(text.contains("SECRET"), text)
+                XCTAssertFalse(text.contains("cable.example.com"), text)
+            }
+        }
+    }
+
+    /// `URLSession` hands back a failed dial's whole URL in the error's
+    /// `userInfo`, and the error's description prints it. Go's transport has no
+    /// counterpart to scrub; the README says so.
+    func testWebSocketTransportKeepsTheURLOutOfADialFailure() async throws {
+        let server = try start()
+        let closed = server.url()
+        server.stop()
+        let url =
+            closed.replacingOccurrences(of: "ws://", with: "ws://user:SECRET-PASSWORD@")
+            + "?token=SECRET-TOKEN#SECRET-FRAGMENT"
+
+        await assertThrows(try await URLSessionTransport().dial(url: url, options: DialOptions())) { error in
+            XCTAssertNotNil(error as? URLError, "expected a URLError, got \(error)")
+            let failure = error as NSError
+            for text in ["\(error)", error.localizedDescription, "\(failure.userInfo)"] {
+                XCTAssertFalse(text.contains("SECRET"), text)
+            }
+            XCTAssertEqual(
+                (failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL).map { $0.path },
+                "/cable",
+                "expected the failing URL kept, without its secrets"
+            )
+        }
+    }
 }

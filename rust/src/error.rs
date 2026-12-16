@@ -13,6 +13,7 @@ use crate::protocol::SUBPROTOCOL_UNSUPPORTED;
 /// - `connect`: [`AlreadyConnected`](Error::AlreadyConnected), then whatever stopped the
 ///   client: [`Closed`](Error::Closed), [`NoProtocols`](Error::NoProtocols),
 ///   [`UnsupportedSubprotocol`](Error::UnsupportedSubprotocol),
+///   [`CleartextCredentials`](Error::CleartextCredentials),
 ///   [`Disconnected`](Error::Disconnected), [`GaveUp`](Error::GaveUp) or an error
 ///   [`ClientBuilder::stop_on_error`](crate::ClientBuilder::stop_on_error) called terminal.
 /// - `subscribe`: [`NotConnected`](Error::NotConnected) before `connect`,
@@ -84,6 +85,15 @@ pub enum Error {
         /// The subprotocols that were offered, most preferred first.
         offered: Vec<String>,
     },
+
+    /// The client stopped rather than send a `Cookie` or an `Authorization` header over plain
+    /// `ws://` or `http://` to a host that is neither loopback nor one
+    /// [`ClientBuilder::development_hosts`](crate::ClientBuilder::development_hosts) lists.
+    /// Retrying won't fix that, so the client stops. Use `wss://`.
+    #[error(
+        "refusing to send credentials over ws:// or http:// to a host that is not loopback or a development host"
+    )]
+    CleartextCredentials,
 
     /// The server sent a disconnect frame. `reason` is `None` when the frame named none,
     /// and `reconnect` is what the frame said about coming back: the client stops on a

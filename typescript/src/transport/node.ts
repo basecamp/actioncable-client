@@ -1,7 +1,7 @@
 import net from "node:net";
 import tls from "node:tls";
 import type { Duplex } from "node:stream";
-import { MessageTooBigError, ProtocolViolationError } from "../errors.js";
+import { ActionCableError, MessageTooBigError, ProtocolViolationError } from "../errors.js";
 import { Mutex } from "../internal/mutex.js";
 import { whenAborted } from "../internal/signal.js";
 import type { Connection, DialOptions, StatusCloser, TransferOptions } from "../transport.js";
@@ -63,7 +63,7 @@ export class NodeTransport {
   }
 
   async dial(url: string, options: DialOptions = {}): Promise<Connection> {
-    const endpoint = new URL(url);
+    const endpoint = parseURL(url);
     const { port, secure } = endpointAddress(endpoint);
 
     const handshake = AbortSignal.timeout(this.#handshakeTimeout);
@@ -144,6 +144,19 @@ export class NodeTransport {
         maxMessageSize: this.#maxMessageSize,
       },
     );
+  }
+}
+
+/**
+ * Parses the cable URL, and refuses one that doesn't parse without naming it:
+ * `URL`'s own error carries the whole string, and an Action Cable URL often
+ * carries a token in its query.
+ */
+function parseURL(url: string): URL {
+  try {
+    return new URL(url);
+  } catch {
+    throw new ActionCableError("actioncable: the cable URL does not parse");
   }
 }
 

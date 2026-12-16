@@ -15,7 +15,7 @@ export function room(): Identifier {
 }
 
 export function newTestClient(transport: FakeTransport, options: ClientOptions = {}): Client {
-  const client = new Client("ws://cable.example.com/cable", {
+  const client = new Client("wss://cable.example.com/cable", {
     transport,
     logger: testLogger(),
     ...options,

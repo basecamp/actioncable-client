@@ -55,6 +55,8 @@ final class LoopbackServer: @unchecked Sendable {
         case badAccept
         case refuse(status: Int, phrase: String)
         case redirect
+        /// Reads the request and never answers it.
+        case silence
     }
 
     let port: UInt16
@@ -196,6 +198,10 @@ final class LoopbackServer: @unchecked Sendable {
         case .redirect:
             sendBytes(socket, Array("HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n".utf8))
             close(socket)
+        case .silence:
+            mutex.lock()
+            waiting.append(PeerConnection(socket: socket, request: request))
+            mutex.unlock()
         case .upgrade, .badAccept:
             var accepted = webSocketAccept(for: request.headers["sec-websocket-key"] ?? "")
             if case .badAccept = answer {

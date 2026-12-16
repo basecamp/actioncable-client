@@ -58,6 +58,12 @@ public enum ActionCableError: Error, Sendable {
     /// The data handed to `perform` encodes to something other than a JSON
     /// object, which leaves nowhere to put the action.
     case dataIsNotAnObject(action: String)
+
+    /// The client stopped rather than send a `Cookie` or an `Authorization`
+    /// header over plain `ws://` or `http://` to a host that is neither
+    /// loopback nor one `developmentHosts` lists. Retrying won't fix that, so
+    /// the client stops. Use `wss://`.
+    case cleartextCredentials
 }
 
 extension ActionCableError {
@@ -109,6 +115,9 @@ extension ActionCableError: CustomStringConvertible {
             return "actioncable: encoding data: \(underlying)"
         case .dataIsNotAnObject(let action):
             return "actioncable: data for \(action) must encode to a JSON object"
+        case .cleartextCredentials:
+            return
+                "actioncable: refusing to send credentials over ws:// or http:// to a host that is not loopback or a development host"
         }
     }
 

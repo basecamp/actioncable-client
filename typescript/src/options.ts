@@ -70,6 +70,21 @@ export interface ClientOptions {
    */
   origin?: string;
 
+  /**
+   * Hosts the client may send a `Cookie` or an `Authorization` header to over
+   * plain `ws://` or `http://`, the way it already may to localhost: for a
+   * development server reached by a LAN name, e.g.
+   * `developmentHosts: ["cable.myapp.test"]`.
+   *
+   * Set it only in development builds. It is code-only by design: there is no
+   * environment variable for it. Each entry is a bare host, matched exactly
+   * and without regard to ASCII case against the URL's host, whatever the
+   * port: no scheme, port, path, userinfo, or wildcard, and a listed host does
+   * not admit its subdomains. An entry that isn't a bare host matches nothing,
+   * and a string on its own is one host.
+   */
+  developmentHosts?: Iterable<string>;
+
   /** Where the client's chatter goes. Nothing is logged by default. */
   logger?: Logger;
 

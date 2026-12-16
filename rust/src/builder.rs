@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -82,6 +83,7 @@ pub struct ClientBuilder {
     headers: HeaderMap,
     invalid_header: Option<Error>,
     header_provider: Option<Arc<dyn HeaderProvider>>,
+    development_hosts: HashSet<String>,
     stop_on_error: Option<Terminal>,
     stale_after: Duration,
     subscribe_retry: Duration,
@@ -100,6 +102,7 @@ impl ClientBuilder {
             headers: HeaderMap::new(),
             invalid_header: None,
             header_provider: None,
+            development_hosts: HashSet::new(),
             stop_on_error: None,
             stale_after: Duration::from_secs(6),
             subscribe_retry: Duration::from_millis(500),
@@ -170,6 +173,38 @@ impl ClientBuilder {
     /// credential that expires; see [`HeaderProvider`].
     pub fn header_provider(mut self, provider: impl HeaderProvider + 'static) -> ClientBuilder {
         self.header_provider = Some(Arc::new(provider));
+        self
+    }
+
+    /// Names hosts the client may send a `Cookie` or an `Authorization` header to over plain
+    /// `ws://` or `http://`, the way it already may to localhost: for a development server
+    /// reached by a LAN name.
+    ///
+    /// ```no_run
+    /// # use actioncable::Client;
+    /// let client = Client::builder("ws://cable.myapp.test:3000/cable")
+    ///     .cookie("_session_id=...")
+    ///     .development_hosts(["cable.myapp.test"]);
+    /// ```
+    ///
+    /// Set it only in development builds. It is code-only by design: there is no environment
+    /// variable for it. Each entry is a bare host, matched exactly and without regard to ASCII
+    /// case against the URL's host, whatever the port: no scheme, port, path, userinfo, or
+    /// wildcard, and a listed host does not admit its subdomains. An entry that isn't a bare
+    /// host matches nothing. Calling it again adds to the set.
+    ///
+    /// Anywhere else, a credential over cleartext stops the client with
+    /// [`Error::CleartextCredentials`] before it dials.
+    pub fn development_hosts<I>(mut self, hosts: I) -> ClientBuilder
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        self.development_hosts.extend(
+            hosts
+                .into_iter()
+                .map(|host| host.as_ref().to_ascii_lowercase()),
+        );
         self
     }
 
@@ -253,6 +288,7 @@ impl ClientBuilder {
             protocols: self.protocols,
             headers: self.headers,
             header_provider: self.header_provider,
+            development_hosts: self.development_hosts,
             stop_on_error: self.stop_on_error,
             stale_after: self.stale_after,
             subscribe_retry: self.subscribe_retry,
@@ -318,6 +354,7 @@ pub(crate) struct Config {
     pub(crate) protocols: Vec<Arc<dyn Protocol>>,
     pub(crate) headers: HeaderMap,
     pub(crate) header_provider: Option<Arc<dyn HeaderProvider>>,
+    pub(crate) development_hosts: HashSet<String>,
     pub(crate) stop_on_error: Option<Terminal>,
     pub(crate) stale_after: Duration,
     pub(crate) subscribe_retry: Duration,
@@ -350,6 +387,10 @@ mod tests {
             (
                 "wss://cable.example.com:8443/cable",
                 Some("https://cable.example.com:8443"),
+            ),
+            (
+                "wss://user:pass@cable.example.com/cable",
+                Some("https://cable.example.com"),
             ),
             ("ftp://cable.example.com/cable", None),
             ("not a url", None),

@@ -173,6 +173,23 @@ connection failures continue to retry:
 configuration.stopOnError = { $0 is SignedOut }
 ```
 
+A `Cookie` or an `Authorization` header goes only over `wss://` (or `https://`),
+or over plain `ws://` (or `http://`) to a loopback host: `localhost`, a name under
+`.localhost`, `127.0.0.1` or `[::1]`, matched exactly. Anywhere else the client
+stops with `ActionCableError.cleartextCredentials` rather than send it in
+cleartext, whatever transport it dials through. A development server reached by
+another name can be listed, in code and only in development builds:
+
+```swift
+configuration.cookie = "_session_id=..."
+configuration.developmentHosts = ["cable.myapp.test"]
+
+let client = ActionCableClient(url: "ws://cable.myapp.test:3000/cable", configuration: configuration)
+```
+
+Log lines and errors name the cable URL by its scheme, host and path only, never
+its userinfo, query or fragment, where a token often rides.
+
 Rails also checks the `Origin` header and rejects a request that doesn't carry
 one. By default, the origin is assumed from the server's URL, so
 `wss://example.com/cable` sends `https://example.com`.
@@ -426,6 +443,24 @@ the Go transport reports:
   needs; what the peer is told about why is `URLSession`'s. The two tests that
   read the frame off the peer are skipped on Apple platforms and run on Linux,
   where swift-corelibs-foundation does write it.
+- *A cap on the upgrade response head.* Go stops reading the server's status
+  line and headers at 64 KiB. `URLSession` reads the head itself and hands over
+  only the parsed response, so there is nothing here to cap, and no counterpart
+  to Go's `TestWebSocketTransportRefusesAnOversizedResponseHead`;
+  `handshakeTimeout` is what bounds a server that never finishes its head.
+- *The URL in a failed dial's error.* `URLSession` puts the whole URL, userinfo,
+  query and fragment included, in a `URLError`'s `userInfo`, and its description
+  prints it. The transport hands the `URLError` on with the same code and
+  message, and a failing URL cut to scheme, host, port and path. Go's errors
+  never carried the URL, so `testWebSocketTransportKeepsTheURLOutOfADialFailure`
+  is this transport's alone.
+
+**Foundation reads a host more loosely than Go.** `URLComponents` maps a host
+through IDNA before handing it back, so a U+212A KELVIN SIGN comes out as `k`,
+and decodes percent-escapes in it. Loopback and `developmentHosts` are judged on
+the host as written, so a cleartext URL carrying anything but printable ASCII,
+a backslash (Foundation reads `ws://evil.com\@localhost` as localhost, a WHATWG
+parser as evil.com), or a host carrying a percent-escape, never counts as either.
 
 **On Linux, swift-corelibs-foundation does less again.** These five differences
 are what the test suite skips there, and every one of them is exercised on

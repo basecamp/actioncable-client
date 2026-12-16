@@ -193,6 +193,24 @@ val client = ActionCableClient(
 )
 ```
 
+A `Cookie` or an `Authorization` header goes only over `wss://` (or `https://`),
+or over plain `ws://` (or `http://`) to a loopback host: `localhost`, a name under
+`.localhost`, `127.0.0.1` or `[::1]`, matched exactly. Anywhere else the client
+stops with `CleartextCredentialsException` rather than send it in cleartext. A
+development server reached by another name can be listed, in code and only in
+development builds:
+
+```kotlin
+val client = ActionCableClient(
+    "ws://cable.myapp.test:3000/cable",
+    cookie = "_session_id=...",
+    developmentHosts = listOf("cable.myapp.test"),
+)
+```
+
+Log lines and errors name the cable URL by its scheme, host and path only, never
+its userinfo, query or fragment, where a token often rides.
+
 Rails also checks the `Origin` header and rejects a request that doesn't carry
 one. By default, the `Origin` is set to the server's URL, so
 `wss://example.com/cable` sends `https://example.com`.
@@ -405,7 +423,7 @@ second subscribe for one it already has.
 ## Where this differs from the Go client
 
 This is a port of the Go client in `../go`, endpoint for endpoint and test for
-test. Three things could not come across unchanged:
+test. Four things could not come across unchanged:
 
 - **A cancelled `connect` throws even when the welcome beat it there.** Go
   returns nil when the deadline and the welcome land in the same instant,
@@ -420,6 +438,13 @@ test. Three things could not come across unchanged:
   over as a `CharSequence` without its encoded length. A character is never more
   than a UTF-8 byte, so the limit lets a little more text through than it would
   bytes. A binary message is counted in bytes.
+- **The upgrade response head is capped by the JDK, not here.** Go caps it at
+  64 KiB in its own handshake. `java.net.http` reads the head itself and caps it
+  at `jdk.http.maxHeaderSize`, 384 KiB unless that system property says
+  otherwise (JDK 17.0.13 and later), so `TestWebSocketTransportRefusesAnOversizedResponseHead`
+  has no counterpart: there is no read of ours to cap. Its other half, keeping
+  the URL out of a parse failure, does: `java.net.URI` quotes the whole URL in its
+  error, so the transport parses it first and fails without it.
 
 Everything else — the defaults, the wire shapes, the retry and resubscribe
 behavior, the order callbacks run in — is the same, and every `Test*` in

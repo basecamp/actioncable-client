@@ -16,7 +16,7 @@ func room() -> Identifier {
 
 func newTestClient(
     _ transport: any Transport,
-    url: String = "ws://cable.example.com/cable",
+    url: String = "wss://cable.example.com/cable",
     _ configure: (inout ActionCableClient.Configuration) -> Void = { _ in }
 ) -> ActionCableClient {
     var configuration = ActionCableClient.Configuration()
@@ -294,6 +294,7 @@ enum CableErrorLabel: String {
     case unencodableIdentifier
     case unencodableData
     case dataIsNotAnObject
+    case cleartextCredentials
 }
 
 extension ActionCableError {
@@ -313,6 +314,7 @@ extension ActionCableError {
         case .unencodableIdentifier: return .unencodableIdentifier
         case .unencodableData: return .unencodableData
         case .dataIsNotAnObject: return .dataIsNotAnObject
+        case .cleartextCredentials: return .cleartextCredentials
         }
     }
 }
@@ -352,7 +354,7 @@ class CableTestCase: XCTestCase {
 
     func newClient(
         _ transport: any Transport,
-        url: String = "ws://cable.example.com/cable",
+        url: String = "wss://cable.example.com/cable",
         _ configure: (inout ActionCableClient.Configuration) -> Void = { _ in }
     ) -> ActionCableClient {
         let client = newTestClient(transport, url: url, configure)
@@ -368,4 +370,23 @@ class CableTestCase: XCTestCase {
 
         try await super.tearDown()
     }
+}
+
+/// What an operation came to on a task that was cancelled before it began, or
+/// nil when it never returned. It is left behind rather than awaited, so one
+/// that hangs fails its test instead of holding up the suite.
+func outcomeWhenCancelledFirst<T: Sendable>(
+    _ operation: @escaping @Sendable () async throws -> T
+) async -> Result<T, any Error>? {
+    let outcome = Recorded<Result<T, any Error>>()
+    Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        do {
+            outcome.record(.success(try await operation()))
+        } catch {
+            outcome.record(.failure(error))
+        }
+    }
+
+    return await outcome.next()
 }

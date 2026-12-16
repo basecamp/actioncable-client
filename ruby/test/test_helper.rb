@@ -71,7 +71,7 @@ class CableTest < Minitest::Test
 
   private
     def test_client(transport, **options)
-      client = ActionCableClient.new("ws://cable.example.com/cable",
+      client = ActionCableClient.new("wss://cable.example.com/cable",
         transport: transport, logger: test_logger, **options)
       (@clients ||= []) << client
 

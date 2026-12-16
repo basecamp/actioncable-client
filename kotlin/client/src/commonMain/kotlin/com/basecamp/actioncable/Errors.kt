@@ -29,6 +29,17 @@ class RejectedException(val identifier: String) : ActionCableException("actionca
  */
 class UnsupportedSubprotocolException(message: String) : ActionCableException(message)
 
+/**
+ * Thrown by a client that stopped rather than send a Cookie or an Authorization
+ * header over plain ws:// or http:// to a host that is neither loopback nor one
+ * `developmentHosts` lists. Retrying won't fix that, so the client stops. Use
+ * wss://.
+ */
+class CleartextCredentialsException :
+    ActionCableException(
+        "actioncable: refusing to send credentials over ws:// or http:// to a host that is not loopback or a development host",
+    )
+
 /** Thrown by connect on a client that is already running. */
 class AlreadyConnectedException : ActionCableException("actioncable: already connected")
 

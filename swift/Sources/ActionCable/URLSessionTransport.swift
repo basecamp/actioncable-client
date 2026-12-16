@@ -68,7 +68,7 @@ public struct URLSessionTransport: Transport {
             if error is TimedOut {
                 throw URLError(.timedOut)
             } else {
-                throw error
+                throw redactingURL(error)
             }
         }
     }
@@ -104,17 +104,23 @@ private final class Opener: NSObject, URLSessionWebSocketDelegate, @unchecked Se
     private var waiting: CheckedContinuation<String, any Error>?
     private var outcome: Result<String, any Error>?
 
+    /// Cancelling the wait settles it, or the handshake timeout would wait in
+    /// turn for a server that never answers.
     func opened() async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
-            mutex.lock()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                mutex.lock()
 
-            if let outcome {
-                mutex.unlock()
-                continuation.resume(with: outcome)
-            } else {
-                waiting = continuation
-                mutex.unlock()
+                if let outcome {
+                    mutex.unlock()
+                    continuation.resume(with: outcome)
+                } else {
+                    waiting = continuation
+                    mutex.unlock()
+                }
             }
+        } onCancel: {
+            settle(.failure(CancellationError()))
         }
     }
 
@@ -322,7 +328,7 @@ private final class WebSocketConnection: StatusClosing, @unchecked Sendable {
             )
         }
 
-        return error
+        return redactingURL(error)
     }
 
     private static func isMessageTooLong(_ error: any Error) -> Bool {

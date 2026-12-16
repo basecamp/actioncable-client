@@ -532,3 +532,39 @@ func TestWebSocketTransportRepliesToACloseOnce(t *testing.T) {
 
 	assert.Equal(t, 1, peer.closeFrames(t), "expected exactly one close frame in reply")
 }
+
+func TestWebSocketTransportKeepsTheURLOutOfAParseFailure(t *testing.T) {
+	transport := &WebSocketTransport{}
+	_, err := transport.Dial(context.Background(), "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN", DialOptions{})
+	require.Error(t, err, "expected the URL to be refused")
+	assert.NotContains(t, err.Error(), "SECRET")
+	assert.NotContains(t, err.Error(), "cable.example.com")
+}
+
+func TestWebSocketTransportRefusesAnOversizedResponseHead(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { listener.Close() })
+
+	go func() {
+		socket, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer socket.Close()
+		io.WriteString(socket, "HTTP/1.1 101 Switching Protocols\r\n")
+		padding := "X-Padding: " + strings.Repeat("a", 1000) + "\r\n"
+		for {
+			if _, err := io.WriteString(socket, padding); err != nil {
+				return
+			}
+		}
+	}()
+
+	transport := &WebSocketTransport{HandshakeTimeout: 30 * time.Second}
+	started := time.Now()
+	_, err = transport.Dial(context.Background(), "ws://"+listener.Addr().String()+"/cable", DialOptions{})
+	require.Error(t, err, "expected the endless head to be refused")
+	assert.Contains(t, err.Error(), "response head is longer than 65536 bytes")
+	assert.Less(t, time.Since(started), wait, "expected the cap, not the handshake timeout, to end the dial")
+}

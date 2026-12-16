@@ -1,3 +1,4 @@
+import { asciiLower, checkCleartextCredentials, redactURL } from "./cleartext.js";
 import { defaultTransport } from "./default-transport.js";
 import {
   AbortedError,
@@ -68,6 +69,8 @@ export class Client implements SubscriptionHost {
   readonly #stopOnError?: (error: unknown) => boolean;
   readonly #logger: Logger;
 
+  readonly #developmentHosts: ReadonlySet<string>;
+
   readonly #staleAfter: number;
   readonly #subscribeRetry: number;
   readonly #backoff: Backoff;
@@ -107,6 +110,13 @@ export class Client implements SubscriptionHost {
     this.#headersFor = options.headersFor;
     this.#stopOnError = options.stopOnError;
     this.#logger = options.logger ?? silentLogger;
+    this.#developmentHosts = new Set(
+      // A string is iterable too: taken as one host, not as its letters.
+      (typeof options.developmentHosts === "string"
+        ? [options.developmentHosts]
+        : [...(options.developmentHosts ?? [])]
+      ).map((host) => asciiLower(host)),
+    );
 
     this.#staleAfter = options.staleAfter ?? DEFAULTS.staleAfter;
     this.#subscribeRetry = options.subscribeRetry ?? DEFAULTS.subscribeRetry;
@@ -146,7 +156,8 @@ export class Client implements SubscriptionHost {
   /**
    * Why the client stopped, and null while it is still running or has yet to
    * be started. One of `ClosedError`, `GaveUpError`,
-   * `UnsupportedSubprotocolError`, `NoProtocolsError`, a `DisconnectError`, an
+   * `UnsupportedSubprotocolError`, `NoProtocolsError`,
+   * `CleartextCredentialsError`, a `DisconnectError`, an
    * error `stopOnError` recognized, or the `AbortedError` a failed `connect`
    * ended with.
    */
@@ -381,7 +392,9 @@ export class Client implements SubscriptionHost {
       for (;;) {
         const failure = await this.#session(signal);
         if (!this.#stopped) {
-          this.#logger.log(`actioncable: connection to ${this.#url} ended: ${describe(failure)}`);
+          this.#logger.log(
+            `actioncable: connection to ${redactURL(this.#url)} ended: ${describe(failure)}`,
+          );
         }
 
         if (this.#stopped || signal.aborted) {
@@ -412,6 +425,11 @@ export class Client implements SubscriptionHost {
       headers = await this.#dialHeaders(signal);
     } catch (error) {
       return this.#failed(signal, error);
+    }
+
+    const refusal = checkCleartextCredentials(this.#url, headers, this.#developmentHosts);
+    if (refusal !== null) {
+      return this.#stop(refusal);
     }
 
     let connection: Connection;

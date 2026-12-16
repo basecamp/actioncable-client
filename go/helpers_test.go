@@ -16,7 +16,7 @@ const wait = 2 * time.Second
 func newTestClient(t *testing.T, transport Transport, options ...Option) *Client {
 	t.Helper()
 
-	client := New("ws://cable.example.com/cable", append([]Option{
+	client := New("wss://cable.example.com/cable", append([]Option{
 		WithTransport(transport),
 		WithLogger(testLogger(t)),
 	}, options...)...)

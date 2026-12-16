@@ -25,7 +25,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-const val CABLE_URL = "ws://cable.example.com/cable"
+const val CABLE_URL = "wss://cable.example.com/cable"
 const val ROOM_IDENTIFIER = """{"channel":"RoomChannel","id":42}"""
 
 fun room() = Identifier("RoomChannel", mapOf("id" to 42))
@@ -69,6 +69,7 @@ class CableTest {
         buildHeaders: (suspend () -> Headers)? = null,
         cookie: String? = null,
         origin: String? = null,
+        logger: Logger = Logger { println(it) },
         stopOnError: ((Throwable) -> Boolean)? = null,
         staleAfter: Duration = 6.seconds,
         initialBackoff: Duration = 1.seconds,
@@ -76,6 +77,7 @@ class CableTest {
         maxAttempts: Int = 0,
         subscribeRetry: Duration = 500.milliseconds,
         messageBuffer: Int = 64,
+        developmentHosts: Collection<String> = emptyList(),
     ): ActionCableClient = ActionCableClient(
         url = url,
         transport = transport,
@@ -85,7 +87,7 @@ class CableTest {
         buildHeaders = buildHeaders,
         cookie = cookie,
         origin = origin,
-        logger = { println(it) },
+        logger = logger,
         stopOnError = stopOnError,
         staleAfter = staleAfter,
         initialBackoff = initialBackoff,
@@ -93,6 +95,7 @@ class CableTest {
         maxAttempts = maxAttempts,
         subscribeRetry = subscribeRetry,
         messageBuffer = messageBuffer,
+        developmentHosts = developmentHosts,
     ).also { clients.add(it) }
 
     /** Connects in the background, since connect waits for a welcome the test still has to send. */

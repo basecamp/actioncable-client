@@ -77,6 +77,22 @@ class UnsubscribedError(ActionCableError):
         super().__init__(message)
 
 
+class CleartextCredentialsError(ActionCableError):
+    """The client stopped rather than send a Cookie or an Authorization header
+    over plain ws:// or http:// to a host that is neither loopback nor one
+    ``development_hosts`` lists.
+
+    Retrying won't fix that, so the client stops. Use wss://.
+    """
+
+    def __init__(
+        self,
+        message: str = "refusing to send credentials over ws:// or http:// to a host that is not loopback or a "
+        "development host",
+    ) -> None:
+        super().__init__(message)
+
+
 class MessageTooBigError(ActionCableError):
     """The server sent a message larger than the transport allows.
 

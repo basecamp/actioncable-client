@@ -78,6 +78,7 @@ export {
   AbortedError,
   ActionCableError,
   AlreadyConnectedError,
+  CleartextCredentialsError,
   ClosedError,
   CloseError,
   DisconnectError,

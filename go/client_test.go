@@ -593,9 +593,10 @@ func TestRepeatedConfirmationConnectsOnce(t *testing.T) {
 
 func TestOriginDefaultsToTheCableURL(t *testing.T) {
 	urls := map[string]string{
-		"wss://cable.example.com/cable":      "https://cable.example.com",
-		"ws://cable.example.com:3000/cable":  "http://cable.example.com:3000",
-		"wss://cable.example.com:8443/cable": "https://cable.example.com:8443",
+		"wss://cable.example.com/cable":           "https://cable.example.com",
+		"ws://cable.example.com:3000/cable":       "http://cable.example.com:3000",
+		"wss://cable.example.com:8443/cable":      "https://cable.example.com:8443",
+		"wss://user:pass@cable.example.com/cable": "https://cable.example.com",
 	}
 
 	// Rails compares Origin against the host it serves on, and turns down a

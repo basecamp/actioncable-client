@@ -9,6 +9,7 @@ use http::HeaderMap;
 use tokio::sync::watch;
 
 use crate::builder::{ClientBuilder, Config};
+use crate::cleartext::{permits_dial, redact_url};
 use crate::error::Error;
 use crate::protocol::{Command, Incoming, Kind, Protocol, SUBPROTOCOL_UNSUPPORTED};
 use crate::subscription::{Decision, Receivers, Registration, SubscribeRequest, Subscription};
@@ -187,7 +188,7 @@ impl Client {
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
-            .field("url", &self.inner.config.url)
+            .field("url", &redact_url(&self.inner.config.url))
             .field("connected", &self.connected())
             .finish()
     }
@@ -456,7 +457,7 @@ impl Inner {
             if let Some(error) = ended
                 && !self.is_stopped()
             {
-                tracing::warn!(url = %self.config.url, %error, "connection ended");
+                tracing::warn!(url = %redact_url(&self.config.url), %error, "connection ended");
             }
             if self.is_stopped() {
                 break;
@@ -486,6 +487,12 @@ impl Inner {
             Ok(headers) => headers,
             Err(error) => return self.failed(error),
         };
+
+        // Refused before the transport sees the headers, whichever transport it is, and for
+        // good: no redial makes a cleartext host safe for a credential.
+        if !permits_dial(&self.config.url, &headers, &self.config.development_hosts) {
+            return self.stop(Error::CleartextCredentials);
+        }
 
         let dialing = self.config.transport.dial(
             &self.config.url,

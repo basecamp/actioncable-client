@@ -1,5 +1,8 @@
+import { inspect } from "node:util";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ActionCableError,
   Client,
   CloseError,
   HandshakeError,
@@ -99,6 +102,50 @@ describe("WebSocketTransport", () => {
     // The platform decides what an opening WebSocket request carries. This
     // records what the runtime sends so the README's claim stays true.
     expect((await server.accept()).header("Cookie")).toBe("");
+  });
+
+  it("keeps the URL out of a parse failure", async () => {
+    const error = await failure(
+      new WebSocketTransport().dial(
+        "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN",
+      ),
+    );
+
+    expect(error, "expected the URL to be refused").toBeInstanceOf(Error);
+    // inspect shows the error the way a logger would: its message, cause and
+    // own properties, such as the `input` a URL parse failure keeps.
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
+  });
+
+  it("keeps the URL out of a refusal that quotes it, as a browser's does", async () => {
+    const url = "ws://user:SECRET-PASSWORD@cable.example.com/cable?token=SECRET-TOKEN";
+    const transport = new WebSocketTransport((refused) => {
+      throw new DOMException(`The URL '${refused}' is invalid.`, "SyntaxError");
+    });
+
+    const error = await failure(transport.dial(url));
+
+    expect(error).toBeInstanceOf(ActionCableError);
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
+  });
+
+  it("keeps the URL out of a refusal from another realm's WebSocket", async () => {
+    const url = "ws://user:SECRET-PASSWORD@cable.example.com/cable?token=SECRET-TOKEN";
+    const transport = new WebSocketTransport((refused) => {
+      const error: unknown = runInNewContext("new SyntaxError(message)", {
+        message: `The URL '${refused}' is invalid.`,
+      });
+      expect(error).not.toBeInstanceOf(Error);
+      throw error;
+    });
+
+    const error = await failure(transport.dial(url));
+
+    expect(error).toBeInstanceOf(ActionCableError);
+    expect(inspect(error)).not.toContain("SECRET");
+    expect(inspect(error)).not.toContain("cable.example.com");
   });
 
   it("runs the whole cable dance over a real socket", async () => {
