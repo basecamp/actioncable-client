@@ -89,6 +89,11 @@ final class Signal: @unchecked Sendable {
                 if signalled {
                     mutex.unlock()
                     continuation.resume(returning: true)
+                } else if Task.isCancelled {
+                    // Cancelled before it got here, so `abandon` has been and
+                    // gone, and nothing would ever resume it.
+                    mutex.unlock()
+                    continuation.resume(returning: false)
                 } else {
                     waiting[ticket] = continuation
                     mutex.unlock()

@@ -371,3 +371,22 @@ class CableTestCase: XCTestCase {
         try await super.tearDown()
     }
 }
+
+/// What an operation came to on a task that was cancelled before it began, or
+/// nil when it never returned. It is left behind rather than awaited, so one
+/// that hangs fails its test instead of holding up the suite.
+func outcomeWhenCancelledFirst<T: Sendable>(
+    _ operation: @escaping @Sendable () async throws -> T
+) async -> Result<T, any Error>? {
+    let outcome = Recorded<Result<T, any Error>>()
+    Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        do {
+            outcome.record(.success(try await operation()))
+        } catch {
+            outcome.record(.failure(error))
+        }
+    }
+
+    return await outcome.next()
+}

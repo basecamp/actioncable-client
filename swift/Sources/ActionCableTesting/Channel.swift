@@ -43,6 +43,11 @@ final class Channel<Element: Sendable>: @unchecked Sendable {
                     buffer.append(element)
                     mutex.unlock()
                     continuation.resume(returning: true)
+                } else if Task.isCancelled {
+                    // Cancelled before it got here, so `abandonSender` has been
+                    // and gone, and nothing would ever resume it.
+                    mutex.unlock()
+                    continuation.resume(returning: false)
                 } else {
                     senders.append((ticket, element, continuation))
                     mutex.unlock()
@@ -88,6 +93,10 @@ final class Channel<Element: Sendable>: @unchecked Sendable {
                 } else if closed {
                     mutex.unlock()
                     continuation.resume(returning: .closed)
+                } else if Task.isCancelled {
+                    // As in `send`: `abandonReceiver` came too early to see it.
+                    mutex.unlock()
+                    continuation.resume(returning: .cancelled)
                 } else {
                     receivers[ticket] = continuation
                     mutex.unlock()
