@@ -18,9 +18,10 @@ use actioncable::{
 };
 use http::{HeaderMap, HeaderValue};
 use support::peer::{OP_BINARY, OP_CLOSE, OP_CONTINUATION, OP_PING, OP_PONG, OP_TEXT, TestServer};
-use support::{room, within};
-use tokio::io::AsyncWriteExt;
+use support::{connect, room, within};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio_tungstenite::tungstenite::Error as TungsteniteError;
 
 #[tokio::test]
@@ -462,6 +463,88 @@ async fn the_transport_refuses_an_oversized_response_head() {
         started.elapsed() < WAIT,
         "expected the cap, not the handshake timeout, to end the dial"
     );
+}
+
+#[tokio::test]
+async fn the_transport_gives_up_on_a_server_that_never_answers() {
+    let server = SilentServer::start().await;
+    let transport = WebSocketTransport::new().handshake_timeout(Duration::from_millis(200));
+
+    let dialed = within(transport.dial(&server.url, DialOptions::default())).await;
+
+    let error = dialed.err().expect("expected the dial to fail");
+    let cause = error.cause().expect("expected the dial to say why");
+    assert!(cause.is::<tokio::time::error::Elapsed>(), "{cause:?}");
+    within(server.hung_up).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_transport_stops_dialing_when_dropped() {
+    let server = SilentServer::start().await;
+    let url = server.url;
+    let dialing = tokio::spawn(async move {
+        let transport = WebSocketTransport::new().handshake_timeout(Duration::from_secs(60));
+        transport.dial(&url, DialOptions::default()).await.is_ok()
+    });
+    within(server.asked).await.unwrap();
+
+    dialing.abort();
+
+    assert!(within(dialing).await.unwrap_err().is_cancelled());
+    within(server.hung_up).await.unwrap();
+}
+
+#[tokio::test]
+async fn closing_stops_a_dial_the_server_never_answers() {
+    let server = SilentServer::start().await;
+    let client = Client::builder(server.url)
+        .transport(WebSocketTransport::new().handshake_timeout(Duration::from_secs(60)))
+        .build()
+        .unwrap();
+    let connecting = connect(&client);
+    within(server.asked).await.unwrap();
+
+    within(client.close()).await;
+
+    let connected = within(connecting).await.unwrap();
+    assert!(matches!(connected, Err(Error::Closed)), "{connected:?}");
+    within(server.hung_up).await.unwrap();
+}
+
+/// Reads one upgrade request and never answers it.
+struct SilentServer {
+    url: String,
+    /// Hears when the request has come in.
+    asked: oneshot::Receiver<()>,
+    /// Hears when the client has gone.
+    hung_up: oneshot::Receiver<()>,
+}
+
+impl SilentServer {
+    async fn start() -> SilentServer {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (asking, asked) = oneshot::channel();
+        let (hanging_up, hung_up) = oneshot::channel();
+
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let _heard = asking.send(());
+            if socket.read_u8().await.is_err() {
+                let _heard = hanging_up.send(());
+            }
+        });
+
+        SilentServer {
+            url: format!("ws://{address}/cable"),
+            asked,
+            hung_up,
+        }
+    }
 }
 
 fn offering(subprotocols: &[&str]) -> Vec<String> {
