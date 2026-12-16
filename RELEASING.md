@@ -82,8 +82,8 @@ language's own version constant equals the tag before it publishes anything.
 | `release-rust.yml`         | `actioncable-client`                    | crates.io                        | yes      |
 | `release-github.yml`       | the GitHub Release and its notes        | this repository                  | yes      |
 | `release-typescript.yml`   | `@37signals/actioncable`                | npm                              | not yet  |
-| `release-python.yml`       | `actioncable-client`                    | PyPI                             | not yet  |
-| `release-ruby.yml`         | `actioncable-client`                    | RubyGems                         | not yet  |
+| `release-python.yml`       | `actioncable-client` (taken; item 3)    | PyPI                             | not yet  |
+| `release-ruby.yml`         | `actioncable-client` (item 4)           | RubyGems                         | not yet  |
 | `release-kotlin.yml`       | `com.basecamp:actioncable-client`       | GitHub Packages                  | not yet  |
 | `release-swift.yml`        | nothing — the `vX.Y.Z` tag is the release | resolved by SwiftPM from this repository | not yet |
 
@@ -127,11 +127,13 @@ After the workflows are green:
 ```bash
 gh release view v2.1.0
 GOPROXY=https://proxy.golang.org go list -m github.com/basecamp/actioncable-client/go/v2@v2.1.0
-npm view @37signals/actioncable@2.1.0 version
-pip index versions actioncable-client
-gem list -r -a actioncable-client
 cargo search actioncable-client
 ```
+
+TypeScript, Python, Ruby and Kotlin are not published yet, so there is nothing
+of theirs to check on a registry. Don't add `pip index versions
+actioncable-client` back when Python is switched on: that PyPI name belongs to
+an unrelated project, and the check would list its versions, not ours.
 
 Documentation appears at `pkg.go.dev/github.com/basecamp/actioncable-client/go/v2@v2.1.0`
 and `docs.rs/actioncable-client/2.1.0`; both can take a while to index.
@@ -173,11 +175,23 @@ wait list.
    at `basecamp/actioncable-client` and `release-typescript.yml`, and create a
    `release-npm` environment restricted to `v*` tags. The package scope must
    allow public publishing.
-3. **PyPI.** Register a trusted publisher for `actioncable-client` pointing at
-   `release-python.yml`, and create a `release-pypi` environment. The project
-   name has to be claimed before the publisher can be attached to it.
-4. **RubyGems.** Register a trusted publisher for the `actioncable-client` gem
-   pointing at `release-ruby.yml`, and create a `release-rubygems` environment.
+3. **PyPI.** `actioncable-client` on PyPI is an unrelated project that someone
+   else owns, and so is `actioncable`, so this needs a name first: one Basecamp
+   can claim, or the current one transferred. A new name goes in
+   `python/pyproject.toml`, `python/uv.lock` (`uv lock`), the published check's
+   URL in `release-python.yml`, the notes `release-github.yml` writes, and
+   every README. A check left on the old name asks about the other project: a
+   version it has too reads as already published, and ours is never uploaded.
+   Then register a trusted publisher for the name pointing at
+   `release-python.yml`, and create a `release-pypi` environment.
+4. **RubyGems.** `actioncable-client` is unregistered, but `action_cable_client`
+   is someone else's gem, and RubyGems may refuse a name that close to an
+   existing one. Claim the name, or pick another and write it to the gemspec
+   (`spec.name` and its filename), `ruby/Gemfile.lock` (`bundle lock`) and the
+   line `scripts/release.sh` expects in it, every use of it in
+   `release-ruby.yml`, the notes `release-github.yml` writes, and every README.
+   Then register a trusted publisher pointing at `release-ruby.yml` and create a
+   `release-rubygems` environment.
 5. **crates.io.** Trusted publishing cannot create a crate, so publish
    `actioncable-client` once by hand from a local checkout (`cargo publish`),
    then register the trusted publisher for `release-rust.yml` and create a
