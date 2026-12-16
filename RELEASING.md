@@ -177,14 +177,21 @@ wait list.
    allow public publishing.
 3. **PyPI.** `actioncable-client` on PyPI is an unrelated project that someone
    else owns, and so is `actioncable`, so this needs a name first: one Basecamp
-   can claim, written to `python/pyproject.toml` and every README, or the
-   current one transferred. Then register a trusted publisher for it pointing
-   at `release-python.yml`, and create a `release-pypi` environment.
+   can claim, or the current one transferred. A new name goes in
+   `python/pyproject.toml`, `python/uv.lock` (`uv lock`), the published check's
+   URL in `release-python.yml`, the notes `release-github.yml` writes, and
+   every README. A check left on the old name asks about the other project: a
+   version it has too reads as already published, and ours is never uploaded.
+   Then register a trusted publisher for the name pointing at
+   `release-python.yml`, and create a `release-pypi` environment.
 4. **RubyGems.** `actioncable-client` is unregistered, but `action_cable_client`
    is someone else's gem, and RubyGems may refuse a name that close to an
-   existing one. Claim the name (or pick another and write it to the gemspec
-   and every README), then register a trusted publisher pointing at
-   `release-ruby.yml` and create a `release-rubygems` environment.
+   existing one. Claim the name, or pick another and write it to the gemspec
+   (`spec.name` and its filename), `ruby/Gemfile.lock` (`bundle lock`) and the
+   line `scripts/release.sh` expects in it, every use of it in
+   `release-ruby.yml`, the notes `release-github.yml` writes, and every README.
+   Then register a trusted publisher pointing at `release-ruby.yml` and create a
+   `release-rubygems` environment.
 5. **crates.io.** Trusted publishing cannot create a crate, so publish
    `actioncable-client` once by hand from a local checkout (`cargo publish`),
    then register the trusted publisher for `release-rust.yml` and create a
