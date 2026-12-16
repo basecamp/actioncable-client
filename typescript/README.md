@@ -5,9 +5,24 @@ dependencies, Node 22.12+ and browsers.
 
 ## Installation
 
+Not on npm yet, so build it from git, at a release tag, and install the
+tarball it packs. The commands name v2.0.2; for a later release, use its tag
+and version, or copy the lines from its release notes:
+
 ```bash
-npm install @37signals/actioncable
+git clone --depth 1 --branch v2.0.2 https://github.com/basecamp/actioncable-client
+cd actioncable-client/typescript
+npm ci && npm run build && npm pack
 ```
+
+Then, from your application:
+
+```bash
+npm install /path/to/actioncable-client/typescript/37signals-actioncable-2.0.2.tgz
+```
+
+The scope is Basecamp's, so `npm install @37signals/actioncable` fails until
+the package is published rather than installing anyone else's.
 
 ## Getting started
 
