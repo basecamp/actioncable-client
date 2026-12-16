@@ -30,7 +30,9 @@ type WebSocketTransport struct {
 	// TLSConfig configures wss:// connections.
 	TLSConfig *tls.Config
 
-	// HandshakeTimeout bounds the upgrade request. Defaults to 10 seconds.
+	// HandshakeTimeout bounds a dial, from opening the TCP connection to the
+	// upgrade response, unless the context ends it sooner. Defaults to 10
+	// seconds.
 	HandshakeTimeout time.Duration
 
 	// WriteTimeout bounds a single write when the caller's context has no
@@ -69,11 +71,8 @@ func (t *WebSocketTransport) Dial(ctx context.Context, rawURL string, options Di
 		return nil, err
 	}
 
-	if _, deadlined := ctx.Deadline(); !deadlined {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, or(t.HandshakeTimeout, 10*time.Second))
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, or(t.HandshakeTimeout, 10*time.Second))
+	defer cancel()
 
 	socket, err := t.dialer().DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -90,6 +89,11 @@ func (t *WebSocketTransport) Dial(ctx context.Context, rawURL string, options Di
 	conn, err := t.upgrade(ctx, socket, endpoint, options)
 	if err != nil {
 		socket.Close()
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// Cancelling trips the socket's deadline, so err says the dial
+			// timed out.
+			err = fmt.Errorf("actioncable: dialing %s: %w", address, ctx.Err())
+		}
 		return nil, err
 	}
 
@@ -145,10 +149,9 @@ func (t *WebSocketTransport) handshakeTLS(ctx context.Context, socket net.Conn, 
 }
 
 func (t *WebSocketTransport) upgrade(ctx context.Context, socket net.Conn, endpoint *url.URL, options DialOptions) (*webSocketConn, error) {
-	if deadline, ok := ctx.Deadline(); ok {
-		socket.SetDeadline(deadline)
-		defer socket.SetDeadline(time.Time{})
-	}
+	defer socket.SetDeadline(time.Time{})
+	release := watch(ctx, socket.SetDeadline, 0)
+	defer release()
 
 	key, err := nonce()
 	if err != nil {
@@ -306,7 +309,7 @@ func (c *webSocketConn) Subprotocol() string {
 }
 
 func (c *webSocketConn) Read(ctx context.Context) ([]byte, error) {
-	release := c.watch(ctx, c.socket.SetReadDeadline, 0)
+	release := watch(ctx, c.socket.SetReadDeadline, 0)
 	defer release()
 
 	var message []byte
@@ -447,7 +450,7 @@ func (c *webSocketConn) writeFrame(ctx context.Context, opcode byte, payload []b
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
-	release := c.watch(ctx, c.socket.SetWriteDeadline, c.writeTimeout)
+	release := watch(ctx, c.socket.SetWriteDeadline, c.writeTimeout)
 	defer release()
 
 	return c.writeMasked(opcode, payload)
@@ -545,7 +548,7 @@ func closeErrorFrom(payload []byte) error {
 // to be gone. AfterFunc's stop can't do that — it reports that the func is
 // already running and leaves it running — and a watcher outliving its call would
 // trip the deadline of the next one.
-func (c *webSocketConn) watch(ctx context.Context, setDeadline func(time.Time) error, fallback time.Duration) func() {
+func watch(ctx context.Context, setDeadline func(time.Time) error, fallback time.Duration) func() {
 	if deadline, ok := ctx.Deadline(); ok {
 		setDeadline(deadline)
 	} else if fallback > 0 {

@@ -533,6 +533,109 @@ func TestWebSocketTransportRepliesToACloseOnce(t *testing.T) {
 	assert.Equal(t, 1, peer.closeFrames(t), "expected exactly one close frame in reply")
 }
 
+func TestWebSocketTransportGivesUpOnAServerThatNeverAnswers(t *testing.T) {
+	url, _ := silentServer(t)
+	transport := &WebSocketTransport{HandshakeTimeout: 200 * time.Millisecond}
+
+	err := dialFailure(t, transport, context.Background(), url)
+
+	var timeout net.Error
+	require.ErrorAs(t, err, &timeout)
+	assert.True(t, timeout.Timeout(), "expected a timeout, got: %v", err)
+}
+
+func TestWebSocketTransportKeepsItsHandshakeTimeoutUnderALongerDeadline(t *testing.T) {
+	url, _ := silentServer(t)
+	transport := &WebSocketTransport{HandshakeTimeout: 200 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	require.Error(t, dialFailure(t, transport, ctx, url))
+}
+
+func TestWebSocketTransportStopsDialingWhenCancelled(t *testing.T) {
+	url, asked := silentServer(t)
+	transport := &WebSocketTransport{HandshakeTimeout: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-asked
+		cancel()
+	}()
+
+	require.ErrorIs(t, dialFailure(t, transport, ctx, url), context.Canceled)
+}
+
+func TestCloseStopsADialTheServerNeverAnswers(t *testing.T) {
+	url, asked := silentServer(t)
+	client := New(url, WithTransport(&WebSocketTransport{HandshakeTimeout: time.Minute}), WithLogger(testLogger(t)))
+	connecting := connect(client)
+	select {
+	case <-asked:
+	case <-time.After(wait):
+		t.Fatal("the client never sent its upgrade request")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- client.Close() }()
+
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(wait):
+		t.Fatal("Close waited for the server to answer the upgrade")
+	}
+	require.ErrorIs(t, <-connecting, ErrClosed)
+}
+
+// dialFailure is what a dial that should fail within the wait came to. One that
+// outlasts it fails the test rather than holding up the suite.
+func dialFailure(t *testing.T, transport *WebSocketTransport, ctx context.Context, url string) error {
+	t.Helper()
+
+	failed := make(chan error, 1)
+	go func() {
+		_, err := transport.Dial(ctx, url, DialOptions{})
+		failed <- err
+	}()
+
+	select {
+	case err := <-failed:
+		return err
+	case <-time.After(wait):
+		t.Fatal("the dial outlasted what should have ended it")
+		return nil
+	}
+}
+
+// silentServer reads an upgrade request and never answers it. The channel closes
+// once it has read the request.
+func silentServer(t *testing.T) (url string, asked <-chan struct{}) {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	read, finished := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() {
+		listener.Close()
+		close(finished)
+	})
+
+	go func() {
+		socket, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer socket.Close()
+
+		if _, err := http.ReadRequest(bufio.NewReader(socket)); err == nil {
+			close(read)
+		}
+		<-finished
+	}()
+
+	return "ws://" + listener.Addr().String() + "/cable", read
+}
+
 func TestWebSocketTransportKeepsTheURLOutOfAParseFailure(t *testing.T) {
 	transport := &WebSocketTransport{}
 	_, err := transport.Dial(context.Background(), "ws://user:SECRET-PASSWORD@cable.example.com:bad port/cable?token=SECRET-TOKEN", DialOptions{})
