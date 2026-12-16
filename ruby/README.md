@@ -2,7 +2,7 @@
 
 Ruby client for Rails' Action Cable.
 
-The gem is `actioncable-client`, the require is `actioncable_client`, and
+The gem's name is `actioncable-client`, the require is `actioncable_client`, and
 everything lives under `ActionCableClient`. That is deliberate: Rails already
 owns `ActionCable` and `action_cable`, and a gem that defined
 `ActionCable::Client` would be reaching into somebody else's namespace.
@@ -12,9 +12,25 @@ Ruby 3.2 or newer. No runtime dependencies.
 
 ## Installation
 
+Not on RubyGems yet, so install it from git, at a release tag (v2.0.2 here; a
+later release's notes carry its own line):
+
 ```bash
-bundle add actioncable-client
+bundle add actioncable-client --git https://github.com/basecamp/actioncable-client --ref v2.0.2
 ```
+
+That writes this line to your Gemfile; Bundler finds the gemspec in `ruby/` on
+its own:
+
+```ruby
+gem "actioncable-client", "~> 2.0", git: "https://github.com/basecamp/actioncable-client", ref: "v2.0.2"
+```
+
+On Ruby 3.4 or newer, v2.0.2 also needs `bundle add base64`: it requires
+`base64`, which stopped being a default gem in 3.4, without declaring it.
+
+RubyGems has no `actioncable-client`, and its `action_cable_client` is an
+unrelated gem, so neither name installs this one.
 
 
 ## Getting started

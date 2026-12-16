@@ -5,9 +5,26 @@ Kotlin client for Rails' Action Cable.
 
 ## Installation
 
+Not on any Maven repository yet, so build it from git, at a release tag, and
+publish it to your local Maven repository. The commands name v2.0.2; for a
+later release, use its tag and version, or copy the lines from its release
+notes:
+
+```bash
+git clone --depth 1 --branch v2.0.2 https://github.com/basecamp/actioncable-client
+cd actioncable-client/kotlin
+./gradlew publishToMavenLocal
+```
+
+Then depend on it from there:
+
 ```kotlin
+repositories {
+    mavenLocal()
+}
+
 dependencies {
-    implementation("com.basecamp:actioncable-client:2.0.0")
+    implementation("com.basecamp:actioncable-client:2.0.2")
 }
 ```
 
@@ -374,11 +391,12 @@ protocol.
 
 `com.basecamp:actioncable-client-testing` ships the same fake transport this
 library's own tests are written against, so an application can drive its cable
-code without a server:
+code without a server. `publishToMavenLocal` (see [Installation](#installation))
+publishes it too:
 
 ```kotlin
 dependencies {
-    testImplementation("com.basecamp:actioncable-client-testing:2.0.0")
+    testImplementation("com.basecamp:actioncable-client-testing:2.0.2")
 }
 ```
 

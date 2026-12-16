@@ -161,26 +161,40 @@ jobs:
             echo "go get github.com/basecamp/actioncable-client/go/v2@${TAG}"
             echo '```'
             echo ""
-            echo "**TypeScript**"
+            # TypeScript, Python, Ruby and Kotlin aren't on a registry yet, so
+            # their lines install from git at this tag. Never print a registry
+            # name before the package is published under it: PyPI's
+            # actioncable-client is someone else's project.
+            echo "**TypeScript** (not on npm yet; build it from git, see [TypeScript installation](https://github.com/basecamp/actioncable-client/blob/${TAG}/typescript/README.md#installation))"
             echo '```'
-            echo "npm install @37signals/actioncable@${SEMVER}"
+            echo "git clone --depth 1 --branch ${TAG} https://github.com/basecamp/actioncable-client"
+            echo "cd actioncable-client/typescript && npm ci && npm run build && npm pack"
+            echo '```'
+            echo "Then, from your application:"
+            echo '```'
+            echo "npm install /path/to/actioncable-client/typescript/37signals-actioncable-${SEMVER}.tgz"
             echo '```'
             echo ""
-            echo "**Python**"
+            echo "**Python** (not on PyPI yet; install from git)"
             echo '```'
-            echo "pip install actioncable-client==${SEMVER}"
-            echo '```'
-            echo ""
-            echo "**Ruby**"
-            echo '```'
-            echo "bundle add actioncable-client --version ${SEMVER}"
+            echo "pip install \"actioncable-client @ git+https://github.com/basecamp/actioncable-client@${TAG}#subdirectory=python\""
             echo '```'
             echo ""
-            echo "**Kotlin**"
+            echo "**Ruby** (not on RubyGems yet; install from git)"
+            echo '```'
+            echo "bundle add actioncable-client --git https://github.com/basecamp/actioncable-client --ref ${TAG}"
+            echo '```'
+            echo ""
+            echo "**Kotlin** (not on a Maven repository yet; publish it to Maven Local, see [Kotlin installation](https://github.com/basecamp/actioncable-client/blob/${TAG}/kotlin/README.md#installation))"
+            echo '```'
+            echo "git clone --depth 1 --branch ${TAG} https://github.com/basecamp/actioncable-client"
+            echo "cd actioncable-client/kotlin && ./gradlew publishToMavenLocal"
+            echo '```'
+            echo "Then, in your build:"
             echo '```kotlin'
-            echo "implementation(\"com.basecamp:actioncable-client:${SEMVER}\")"
+            echo "repositories { mavenLocal() }"
+            echo "dependencies { implementation(\"com.basecamp:actioncable-client:${SEMVER}\") }"
             echo '```'
-            echo "Requires the GitHub Packages repository and a token — see [Kotlin installation](https://github.com/basecamp/actioncable-client/blob/${TAG}/kotlin/README.md#installation)."
             echo ""
             echo "**Rust**"
             echo '```'
