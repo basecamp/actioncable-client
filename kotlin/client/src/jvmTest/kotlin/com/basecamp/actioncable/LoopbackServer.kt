@@ -9,12 +9,16 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.fail
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 const val OP_CONTINUATION: Int = 0x0
 const val OP_TEXT: Int = 0x1
@@ -35,10 +39,17 @@ private val WAIT_SECONDS = 5L
  * @param badAccept answers with a Sec-WebSocket-Accept the client should refuse.
  * @param refuseWith an HTTP response written instead of the upgrade, for the
  *   handshake failures — a 404 or a redirect.
+ * @param silent reads the upgrade request and leaves it unanswered, for a test
+ *   to pick up with [asked].
  */
-class LoopbackServer(private val badAccept: Boolean = false, private val refuseWith: String? = null) : AutoCloseable {
+class LoopbackServer(private val badAccept: Boolean = false, private val refuseWith: String? = null, private val silent: Boolean = false) :
+    AutoCloseable {
     private val serverSocket = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
     private val accepted = LinkedBlockingQueue<Peer>()
+    private val unanswered = LinkedBlockingQueue<Peer>()
+
+    // Apart from the queue, which a test takes its peers out of.
+    private val silenced = CopyOnWriteArrayList<Peer>()
 
     init {
         thread(isDaemon = true, name = "loopback-cable") { serve() }
@@ -49,8 +60,16 @@ class LoopbackServer(private val badAccept: Boolean = false, private val refuseW
     suspend fun accept(): Peer = withContext(Dispatchers.IO) { accepted.poll(WAIT_SECONDS, TimeUnit.SECONDS) }
         ?: fail("no client connected")
 
+    /** The next request a [silent] server left unanswered, or null when none came in time. */
+    suspend fun asked(within: Duration = WAIT_SECONDS.seconds): Peer? =
+        withContext(Dispatchers.IO) { unanswered.poll(within.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+
+    /** Answers a request a [silent] server had left waiting. */
+    suspend fun answer(peer: Peer) = withContext(Dispatchers.IO) { peer.writeBytes(upgradeResponse(peer.request).toByteArray()) }
+
     override fun close() {
         serverSocket.close()
+        silenced.forEach { it.close() }
     }
 
     private fun serve() {
@@ -70,6 +89,13 @@ class LoopbackServer(private val badAccept: Boolean = false, private val refuseW
                 socket.getOutputStream().write(refuseWith.toByteArray())
                 socket.getOutputStream().flush()
                 socket.close()
+                continue
+            }
+
+            if (silent) {
+                val peer = Peer(socket, input, request)
+                silenced.add(peer)
+                unanswered.put(peer)
                 continue
             }
 
@@ -225,7 +251,26 @@ class Peer(private val socket: Socket, private val input: InputStream, val reque
         closes
     }
 
-    private fun writeBytes(bytes: ByteArray) {
+    /** Whether the client hangs up, whatever it sends first. Waiting in vain is not a hang-up. */
+    suspend fun hungUp(): Boolean = withContext(Dispatchers.IO) {
+        socket.soTimeout = (WAIT_SECONDS * 1000).toInt()
+        try {
+            while (input.read() != -1) {
+                // Whatever it had to say before it went.
+            }
+            true
+        } catch (stillThere: SocketTimeoutException) {
+            false
+        } catch (reset: IOException) {
+            true
+        }
+    }
+
+    fun close() {
+        socket.close()
+    }
+
+    internal fun writeBytes(bytes: ByteArray) {
         socket.soTimeout = (WAIT_SECONDS * 1000).toInt()
         try {
             socket.getOutputStream().write(bytes)

@@ -1,6 +1,8 @@
 package com.basecamp.actioncable
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
@@ -12,6 +14,7 @@ import java.net.http.WebSocketHandshakeException
 import java.nio.ByteBuffer
 import java.util.concurrent.CompletionStage
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -28,7 +31,9 @@ import kotlin.time.toJavaDuration
  * @param httpClient the client the sockets are opened on. The default never
  *   follows a redirect, so a server answering the upgrade with a 302 is a
  *   [HandshakeException] rather than a silent hop somewhere else.
- * @param handshakeTimeout bounds the upgrade request.
+ * @param handshakeTimeout bounds the upgrade request. The JDK can't take a
+ *   request back, so this is also how long one whose dial was cancelled may
+ *   stay on the wire; a connection it opens by then is dropped.
  * @param writeTimeout bounds one write.
  * @param maxMessageSize the largest message accepted. A binary message is
  *   measured in bytes and a text one in characters, which the JDK hands over
@@ -60,9 +65,18 @@ class WebSocketTransport(
             builder.subprotocols(options.subprotocols.first(), *options.subprotocols.drop(1).toTypedArray())
         }
 
+        // Before the request is built, since that is what sends it.
+        currentCoroutineContext().ensureActive()
+        val opening = builder.buildAsync(endpoint, incoming)
+
         val socket =
             try {
-                builder.buildAsync(endpoint, incoming).await()
+                // A copy, since cancelling the wait cancels what it waits on,
+                // and then nothing would say that the connection had opened.
+                opening.copy().await()
+            } catch (cancelled: CancellationException) {
+                opening.thenAccept { it.abort() }
+                throw cancelled
             } catch (refused: WebSocketHandshakeException) {
                 throw HandshakeException(refused.response.statusCode(), refused.response.statusCode().toString())
             } catch (refused: IOException) {
