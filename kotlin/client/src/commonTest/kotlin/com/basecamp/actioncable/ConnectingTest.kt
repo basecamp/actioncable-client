@@ -3,6 +3,10 @@ package com.basecamp.actioncable
 import com.basecamp.actioncable.testing.ClosedByTheServer
 import com.basecamp.actioncable.testing.FakeProtocol
 import com.basecamp.actioncable.testing.FakeTransport
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
@@ -181,6 +185,43 @@ class ConnectingTest {
         assertFailsWith<ClosedException> { client.connect() }
         assertFalse(client.isConnected, "a client closed before it started reports itself connected")
         transport.refuseDial()
+    }
+
+    @Test
+    fun `close straight after connect ends both`() = cableTest {
+        repeat(200) {
+            // Not through client(), whose tearDown closes it again.
+            val client = ActionCableClient(CABLE_URL, transport = FakeTransport())
+
+            // Undispatched, so connect has just launched the client's own
+            // coroutine when close cancels it.
+            val connecting =
+                scope.async(start = CoroutineStart.UNDISPATCHED) {
+                    assertFailsWith<ClosedException> { client.connect() }
+                }
+            scope.launch { client.close() }.awaitDone("close never returned")
+
+            connecting.awaitDone("connect never returned")
+            connecting.await()
+            client.done.awaitDone("done never completed")
+        }
+    }
+
+    @Test
+    fun `connect in a cancelled coroutine stops the client`() = cableTest {
+        repeat(200) {
+            val client = ActionCableClient(CABLE_URL, transport = FakeTransport())
+
+            val connecting =
+                scope.async(start = CoroutineStart.UNDISPATCHED) {
+                    coroutineContext.cancel()
+                    assertFailsWith<CancellationException> { client.connect() }
+                }
+
+            connecting.awaitDone("connect never returned")
+            client.done.awaitDone("done never completed")
+            assertIs<ConnectCancelledException>(client.error)
+        }
     }
 
     @Test

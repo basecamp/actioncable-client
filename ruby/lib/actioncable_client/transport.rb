@@ -13,7 +13,9 @@ module ActionCableClient
   #
   # where subprotocols are the ones the client's protocols negotiate under and
   # headers are what authorizes the request — a cookie or a token, since an
-  # Action Cable server authorizes the upgrade request itself.
+  # Action Cable server authorizes the upgrade request itself. A client that
+  # stops while #dial is blocked raises a StandardError in it, so #dial has to
+  # close whatever it had opened.
   #
   # A connection answers:
   #

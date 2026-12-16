@@ -412,6 +412,23 @@ class ClientTest < CableTest
     assert transport.refuse_dial, "a closed client dialed again"
   end
 
+  # A dial past the point of interrupting finishes after close has looked for a
+  # connection to hang up and found none.
+  def test_close_hangs_up_a_connection_that_opens_behind_it
+    transport = SlowTransport.new
+    client = ActionCableClient.new("wss://cable.example.com/cable", transport: transport, stale_after: 60, logger: test_logger)
+    connected = connecting(client)
+    assert transport.dialing.pop(timeout: WAIT), "the client never dialed"
+
+    closed = Future.new { client.close }
+    Future.new { Thread.pass until client.stopped? }.value
+    transport.finish.close
+
+    closed.value
+    assert_kind_of ActionCableClient::ClosedError, connected.error
+    assert_predicate transport.accept, :closed?
+  end
+
   def test_close_before_connect_leaves_the_client_dead
     transport = fake_transport
     client = test_client(transport)
@@ -897,6 +914,25 @@ class ClientTest < CableTest
     # caller is tearing down, and that must not stop the hang-up going out.
     assert subscription.unsubscribe, "unsubscribe should have told the server"
     assert_command connection, "unsubscribe", ROOM
+  end
+
+  # Dials when it is told to finish, and can't be interrupted before that.
+  class SlowTransport < ActionCableClient::Testing::FakeTransport
+    attr_reader :dialing, :finish
+
+    def initialize
+      super
+      @dialing, @finish = Queue.new, Queue.new
+    end
+
+    def dial(...)
+      Thread.handle_interrupt(StandardError => :never) do
+        dialing << true
+        finish.pop
+
+        super
+      end
+    end
   end
 
   # Speaks a made-up subprotocol and stamps everything it encodes, so a test

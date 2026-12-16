@@ -71,7 +71,11 @@ export {
   type TransferOptions,
   type Transport,
 } from "./transport.js";
-export { WebSocketTransport, type WebSocketLike } from "./transport/websocket.js";
+export {
+  WebSocketTransport,
+  type WebSocketLike,
+  type WebSocketTransportOptions,
+} from "./transport/websocket.js";
 export { defaultTransport, useDefaultTransport } from "./default-transport.js";
 
 export {

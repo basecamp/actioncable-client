@@ -2,6 +2,8 @@ package com.basecamp.actioncable
 
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -194,6 +196,7 @@ class ActionCableClient(
      * one exception is [AlreadyConnectedException], which says the client was
      * running fine before the call and still is.
      */
+    @OptIn(DelicateCoroutinesApi::class)
     suspend fun connect() {
         mutex.withLock {
             if (stopped) {
@@ -202,7 +205,9 @@ class ActionCableClient(
             if (runJob != null) {
                 throw AlreadyConnectedException()
             }
-            runJob = scope.launch { run() }
+            // Atomic, because a job cancelled before it starts otherwise never
+            // runs at all, the `finally` that finishes the client included.
+            runJob = scope.launch(start = CoroutineStart.ATOMIC) { run() }
         }
 
         try {

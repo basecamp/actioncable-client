@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 import {
   Client,
   CloseError,
+  ClosedError,
   HandshakeError,
   MessageTooBigError,
   SUBPROTOCOL_V1_JSON,
@@ -14,7 +15,7 @@ import {
 import { NodeTransport } from "../src/index.node.js";
 import { OPCODE } from "../src/transport/rfc6455/frames.js";
 import { LoopbackServer, WAIT } from "./loopback-server.js";
-import { ROOM_IDENTIFIER, failure, receive, room, sleep, testLogger } from "./helpers.js";
+import { ROOM_IDENTIFIER, failure, receive, room, sleep, testLogger, within } from "./helpers.js";
 
 let server: LoopbackServer;
 const opened: Connection[] = [];
@@ -267,6 +268,54 @@ describe("NodeTransport", () => {
     await connection.close();
 
     expect(await peer.closeFrames(), "expected exactly one close frame in reply").toBe(1);
+  });
+
+  it("gives up on a server that never answers", async () => {
+    server.reception = "silence";
+
+    const error = await failure(
+      within(
+        new NodeTransport({ handshakeTimeout: 200 }).dial(server.url),
+        WAIT,
+        "the dial never ended",
+      ),
+    );
+
+    expect(error.name).toBe("TimeoutError");
+    expect(await (await server.accept()).hungUp(), "expected the socket to be closed").toBe(true);
+  });
+
+  it("stops dialing when aborted", async () => {
+    server.reception = "silence";
+    const run = new AbortController();
+
+    const dialing = failure(
+      within(
+        new NodeTransport({ handshakeTimeout: 60_000 }).dial(server.url, { signal: run.signal }),
+        WAIT,
+        "the dial never ended",
+      ),
+    );
+    const peer = await server.accept();
+    run.abort();
+
+    expect((await dialing).name).toBe("AbortError");
+    expect(await peer.hungUp(), "expected the socket to be closed").toBe(true);
+  });
+
+  it("closes while dialing a server that never answers", async () => {
+    server.reception = "silence";
+    const client = new Client(server.url, {
+      transport: new NodeTransport({ handshakeTimeout: 60_000 }),
+      logger: testLogger(),
+    });
+
+    const connecting = failure(within(client.connect(), WAIT, "connect never returned"));
+    const peer = await server.accept();
+
+    await within(client.close(), WAIT, "close waited for the server to answer");
+    expect(await connecting).toBeInstanceOf(ClosedError);
+    expect(await peer.hungUp(), "expected the socket to be closed").toBe(true);
   });
 
   it("keeps the URL out of a parse failure", async () => {

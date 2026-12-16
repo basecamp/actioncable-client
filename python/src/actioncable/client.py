@@ -161,6 +161,9 @@ class Client:
             raise AlreadyConnectedError()
 
         self._task = asyncio.create_task(self._run(), name="actioncable-connection")
+        # Not a finally in _run: a task cancelled before its first step never
+        # runs any of its body, and whoever waits on _done would wait for good.
+        self._task.add_done_callback(self._ran)
 
         try:
             async with asyncio.timeout(timeout):
@@ -348,15 +351,16 @@ class Client:
         await self._done.wait()
 
     async def _run(self) -> None:
-        try:
-            while True:
-                await self._session()
-                if self._stopped:
-                    return
-                await asyncio.sleep(self._reconnect_delay())
-        finally:
-            self._close_subscriptions()
-            self._finish()
+        while True:
+            await self._session()
+            if self._stopped:
+                return
+            await asyncio.sleep(self._reconnect_delay())
+
+    def _ran(self, _: asyncio.Task[None]) -> None:
+        """Settle everything waiting on the connection task, however it ended."""
+        self._close_subscriptions()
+        self._finish()
 
     async def _session(self) -> None:
         """Run one connection from dial to hangup."""

@@ -1,6 +1,11 @@
 package com.basecamp.actioncable
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -14,8 +19,11 @@ import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -305,6 +313,52 @@ class WebSocketTransportTest {
     }
 
     @Test
+    fun `gives up on a server that never answers`() = transportTest(LoopbackServer(silent = true)) { server ->
+        withTimeout(5.seconds) {
+            assertFailsWith<ActionCableException> {
+                WebSocketTransport(handshakeTimeout = 200.milliseconds).dial(server.url, DialOptions())
+            }
+        }
+    }
+
+    @Test
+    fun `stops dialing when cancelled`() = transportTest(LoopbackServer(silent = true)) { server ->
+        val dialing = async { WebSocketTransport(handshakeTimeout = 1.minutes).dial(server.url, DialOptions()) }
+        val peer = assertNotNull(server.asked(), "the dial never sent its request")
+
+        withTimeout(5.seconds) { dialing.cancelAndJoin() }
+
+        // The JDK has no way to take the request back, so the server can still
+        // answer it, and the connection that opens has nobody to close it.
+        server.answer(peer)
+        assertTrue(peer.hungUp(), "expected a connection opened after the dial was cancelled to be dropped")
+    }
+
+    @Test
+    fun `sends nothing when already cancelled`() = transportTest(LoopbackServer(silent = true)) { server ->
+        val dialing =
+            launch {
+                cancel()
+                WebSocketTransport().dial(server.url, DialOptions())
+            }
+        dialing.join()
+
+        assertNull(server.asked(within = 500.milliseconds), "expected no request from a dial cancelled before it began")
+    }
+
+    @Test
+    fun `close stops a dial the server never answers`() = transportTest(LoopbackServer(silent = true)) { server ->
+        val client = ActionCableClient(server.url, transport = WebSocketTransport(handshakeTimeout = 1.minutes))
+        val connecting = async { assertFailsWith<ClosedException> { client.connect() } }
+        assertNotNull(server.asked(), "the client never sent its request")
+
+        withTimeout(5.seconds) {
+            client.close()
+            connecting.await()
+        }
+    }
+
+    @Test
     fun `keeps the URL out of a parse failure`() = runTest(timeout = 30.seconds) {
         val refused =
             assertFailsWith<ActionCableException> {
@@ -346,11 +400,12 @@ class WebSocketTransportTest {
 private fun chainOf(failure: Throwable): String = generateSequence(failure) { it.cause }.joinToString("\n") { it.toString() }
 
 /** A transport test with a loopback server up, torn down however the test ends. */
-private fun transportTest(body: suspend (LoopbackServer) -> Unit) = runTest(timeout = 30.seconds) {
-    withContext(Dispatchers.Default) {
-        LoopbackServer().use { body(it) }
+private fun transportTest(server: LoopbackServer = LoopbackServer(), body: suspend CoroutineScope.(LoopbackServer) -> Unit) =
+    runTest(timeout = 30.seconds) {
+        withContext(Dispatchers.Default) {
+            server.use { body(it) }
+        }
     }
-}
 
 private suspend fun dial(server: LoopbackServer, options: DialOptions): Conn = WebSocketTransport().dial(server.url, options)
 

@@ -345,7 +345,8 @@ dial(url, subprotocols:, headers:) # => a connection
 ```
 
 `subprotocols` are what the client's protocols negotiate under, and `headers`
-are what authorizes the request.
+are what authorizes the request. A client that stops while `dial` is blocked
+raises a `StandardError` in it, so `dial` has to close whatever it had opened.
 
 A connection answers four:
 
@@ -432,9 +433,10 @@ differently because Ruby does:
   callback with it and never end the message stream, so the dispatcher logs the
   error and runs the next one.
 
-One thing is bounded rather than interruptible: `close` waits for a dial that
-is already in flight to finish, which the transport's own handshake timeout
-bounds at ten seconds. Go cancels the dial's context instead.
+Ruby has no context to cancel either. `close`, and a `connect` whose timeout
+runs out, end a dial in flight by raising in it wherever it is blocked, where Go
+cancels the dial's context. Ruby 3.2 can't interrupt a name lookup, so there
+they wait for the lookup to finish.
 
 
 ## Contributing

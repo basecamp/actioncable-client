@@ -423,7 +423,7 @@ second subscribe for one it already has.
 ## Where this differs from the Go client
 
 This is a port of the Go client in `../go`, endpoint for endpoint and test for
-test. Four things could not come across unchanged:
+test. Five things could not come across unchanged:
 
 - **A cancelled `connect` throws even when the welcome beat it there.** Go
   returns nil when the deadline and the welcome land in the same instant,
@@ -445,6 +445,10 @@ test. Four things could not come across unchanged:
   has no counterpart: there is no read of ours to cap. Its other half, keeping
   the URL out of a parse failure, does: `java.net.URI` quotes the whole URL in its
   error, so the transport parses it first and fails without it.
+- **A cancelled dial leaves its request on the wire.** Go closes the socket.
+  `java.net.http` offers no way to take back an upgrade it has sent, so `close`
+  returns at once but the request stays until the server answers or
+  `handshakeTimeout` runs out. A connection that opens by then is dropped.
 
 Everything else — the defaults, the wire shapes, the retry and resubscribe
 behavior, the order callbacks run in — is the same, and every `Test*` in

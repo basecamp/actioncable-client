@@ -10,9 +10,9 @@ export const WAIT = 2_000;
 
 /**
  * What the server does with an opening request. Everything but `upgrade` is
- * one of the ways a real server says no.
+ * one of the ways a real server says no, `silence` by never saying anything.
  */
-export type Reception = "upgrade" | "bad-accept" | "refuse" | "redirect";
+export type Reception = "upgrade" | "bad-accept" | "refuse" | "redirect" | "silence";
 
 /**
  * Speaks just enough of the server side of RFC 6455 to exercise the transport:
@@ -105,6 +105,11 @@ export class LoopbackServer {
       return;
     }
 
+    if (this.reception === "silence") {
+      this.#admit(request, socket);
+      return;
+    }
+
     const key = request.headers["sec-websocket-key"] ?? "";
     const accepted = this.reception === "bad-accept" ? "obviously-wrong" : acceptKey(key);
 
@@ -124,6 +129,10 @@ export class LoopbackServer {
       socket.unshift(head);
     }
 
+    this.#admit(request, socket);
+  }
+
+  #admit(request: IncomingMessage, socket: Duplex): void {
     this.#accepted.push(new Peer(request, socket));
     this.#waiting?.();
   }
@@ -239,6 +248,16 @@ export class Peer {
   /** Hangs up the underlying socket, which is what a peer going away looks like. */
   end(): void {
     this.#socket.end();
+  }
+
+  /** Whether the client hangs up, having sent nothing more. */
+  async hungUp(): Promise<boolean> {
+    try {
+      await this.#reader.readExactly(1, AbortSignal.timeout(WAIT));
+      return false;
+    } catch (error) {
+      return (error as Error).name !== "TimeoutError";
+    }
   }
 
   /** Counts the close frames the client sends before it goes away. */

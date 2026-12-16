@@ -256,6 +256,37 @@ class WebSocketTransportTest < CableTest
       "expected the handshake timeout to end a TLS handshake the server never answers"
   end
 
+  def test_web_socket_transport_gives_up_on_a_server_that_never_answers
+    url = silent_server
+
+    error = Future.new { transport(handshake_timeout: 0.2).dial(url) }.error
+
+    assert_kind_of ActionCableClient::TimeoutError, error
+  end
+
+  def test_close_stops_a_dial_the_server_never_answers
+    asked, gone = Queue.new, Queue.new
+    client = dialing_client(asked: asked, gone: gone)
+    connected = connecting(client)
+    assert asked.pop(timeout: WAIT), "the client never sent its request"
+
+    Future.new { client.close }.value
+
+    assert_kind_of ActionCableClient::ClosedError, connected.error
+    assert gone.pop(timeout: WAIT), "expected the socket to be closed"
+  end
+
+  def test_a_connect_that_runs_out_of_time_stops_its_dial
+    asked, gone = Queue.new, Queue.new
+    client = dialing_client(asked: asked, gone: gone)
+
+    error = connecting(client, timeout: 0.2).error
+
+    assert_kind_of ActionCableClient::TimeoutError, error
+    assert_includes error.message, "timed out waiting for the welcome"
+    assert gone.pop(timeout: WAIT), "expected the socket to be closed"
+  end
+
   # Runs the whole cable dance over an actual WebSocket connection.
   def test_client_over_the_real_transport
     server = loopback_server
@@ -310,6 +341,19 @@ class WebSocketTransportTest < CableTest
       (@raw_servers ||= []) << [ thread, server, sockets ]
 
       "ws://127.0.0.1:#{server.addr[1]}/cable"
+    end
+
+    # A client whose dial reaches a server that never answers it. The server
+    # says on asked when the request has come in, and on gone when the client
+    # has hung up.
+    def dialing_client(asked:, gone:)
+      url = silent_server do |socket|
+        asked << true if socket.gets("\r\n\r\n")
+        gone << true if socket.read.empty?
+      end
+
+      # Not among @clients, whose teardown would wait on one that can't close.
+      ActionCableClient.new(url, transport: transport(handshake_timeout: 60), logger: test_logger)
     end
 
     def transport(**options)
